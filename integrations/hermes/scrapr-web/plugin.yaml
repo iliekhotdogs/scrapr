@@ -1,0 +1,7 @@
+name: scrapr-web
+version: 0.1.0
+description: "web_extract through scrapr (local, with saved logins); Tavily for what scrapr cannot read. Search is not provided."
+author: scrapr contributors
+kind: backend
+provides_web_providers:
+  - scrapr

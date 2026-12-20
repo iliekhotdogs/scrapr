@@ -1,0 +1,185 @@
+<!doctype html>
+<!-- Synthetic fixture: the markup old.reddit.com uses for a thread page, trimmed to what matters.
+     It describes the same thread as thread.json. -->
+<html xmlns="http://www.w3.org/1999/xhtml" lang="en" xml:lang="en">
+<head>
+<title>What is the practical difference between Box&lt;dyn Trait&gt; and impl Trait? : rust</title>
+<meta charset="utf-8">
+</head>
+<body class="comments-page loggedin single-page">
+<div id="header" role="banner">
+  <div id="header-bottom-left"><span class="hover pagename redditname"><a href="https://old.reddit.com/r/rust/">rust</a></span></div>
+  <div id="header-bottom-right">
+    <span class="user"><a href="https://old.reddit.com/user/fixture_reader/">fixture_reader</a>&nbsp;(<span class="userkarma" title="post karma">1</span>)</span>
+    <span class="separator">|</span>
+    <a title="no new mail" href="https://old.reddit.com/message/inbox/" class="nohavemail" id="mail">messages</a>
+  </div>
+</div>
+<div class="side">
+  <div class="spacer"><div class="titlebox"><h1 class="hover redditname"><a href="https://old.reddit.com/r/rust/" class="hover">rust</a></h1></div></div>
+</div>
+<a name="content"></a>
+<div class="content" role="main">
+  <div id="siteTable" class="sitetable linklisting">
+    <div class=" thing id-t3_1abc2de odd  link self" id="thing_t3_1abc2de" onclick="click_thing(this)" data-fullname="t3_1abc2de" data-type="link" data-gildings="0" data-whitelist-status="all_ads" data-is-gallery="false" data-author="ferris_fan" data-author-fullname="t2_aaaa1" data-subreddit="rust" data-subreddit-prefixed="r/rust" data-subreddit-fullname="t5_2s7lj" data-subreddit-type="public" data-timestamp="1700000000000" data-url="/r/rust/comments/1abc2de/what_is_the_practical_difference_between_boxdyn/" data-permalink="/r/rust/comments/1abc2de/what_is_the_practical_difference_between_boxdyn/" data-domain="self.rust" data-rank="" data-comments-count="9" data-score="321" data-promoted="false" data-nsfw="false" data-spoiler="false" data-oc="false" data-num-crossposts="0" data-context="comments">
+      <p class="parent"></p>
+      <span class="rank"></span>
+      <div class="midcol unvoted">
+        <div class="arrow up login-required access-required" data-event-action="upvote" role="button" aria-label="upvote" tabindex="0"></div>
+        <div class="score dislikes" title="320">320</div>
+        <div class="score unvoted" title="321">321</div>
+        <div class="score likes" title="322">322</div>
+        <div class="arrow down login-required access-required" data-event-action="downvote" role="button" aria-label="downvote" tabindex="0"></div>
+      </div>
+      <div class="entry unvoted">
+        <div class="top-matter">
+          <p class="title">
+            <a class="title may-blank " data-event-action="title" href="/r/rust/comments/1abc2de/what_is_the_practical_difference_between_boxdyn/" tabindex="1">What is the practical difference between Box&lt;dyn Trait&gt; and impl Trait?</a>
+            <span class="linkflairlabel " title="help">help</span>
+            <span class="domain">(<a href="/r/rust/">self.rust</a>)</span>
+          </p>
+          <p class="tagline ">submitted <time title="Tue Nov 14 22:13:20 2023 UTC" datetime="2023-11-14T22:13:20+00:00" class="live-timestamp">1 year ago</time> by <a href="https://old.reddit.com/user/ferris_fan" class="author may-blank id-t2_aaaa1">ferris_fan</a><span class="userattrs"></span></p>
+          <ul class="flat-list buttons">
+            <li class="first"><a href="https://old.reddit.com/r/rust/comments/1abc2de/what_is_the_practical_difference_between_boxdyn/" data-event-action="comments" class="bylink comments may-blank" rel="nofollow">9 comments</a></li>
+            <li class="share"><a class="post-sharing-button" href="javascript: void 0;">share</a></li>
+          </ul>
+        </div>
+        <div class="expando">
+          <form action="#" class="usertext warn-on-unload" onsubmit="return post_form(this, 'editusertext')" id="form-t3_1abc2de">
+            <input type="hidden" name="thing_id" value="t3_1abc2de">
+            <div class="usertext-body may-blank-within md-container ">
+              <div class="md">
+                <p>I keep seeing both in function signatures and I am not sure when to pick which.</p>
+                <p>The book has a chapter on trait objects: <a href="https://doc.rust-lang.org/book/ch17-02-trait-objects.html">https://doc.rust-lang.org/book/ch17-02-trait-objects.html</a></p>
+                <ul>
+                  <li>Is one of them slower?</li>
+                  <li>Can I return either from a function?</li>
+                </ul>
+              </div>
+            </div>
+          </form>
+        </div>
+      </div>
+      <div class="child"></div>
+      <div class="clearleft"></div>
+    </div>
+    <div class="clearleft"></div>
+  </div>
+
+  <div class="commentarea">
+    <div class="panestack-title"><span class="title">top 200 comments</span><a href="https://old.reddit.com/r/rust/comments/1abc2de/what_is_the_practical_difference_between_boxdyn/?limit=500" class="title-button">show all 9</a></div>
+    <div class="menuarea"><div class="spacer"><span class="dropdown-title lightdrop">sorted by: </span><div class="dropdown lightdrop"><span class="selected">best</span></div></div></div>
+    <form action="#" class="usertext cloneable warn-on-unload" id="form-t3_1abc2decomment"><div class="usertext-edit md-container"><div class="md"><textarea rows="1" cols="1" name="text" class=""></textarea></div></div></form>
+
+    <div id="siteTable_t3_1abc2de" class="sitetable nestedlisting">
+
+      <div class=" thing id-t1_k9aa001 noncollapsed stickied  comment " id="thing_t1_k9aa001" onclick="click_thing(this)" data-fullname="t1_k9aa001" data-type="comment" data-gildings="0" data-subreddit="rust" data-subreddit-prefixed="r/rust" data-subreddit-fullname="t5_2s7lj" data-subreddit-type="public" data-author="AutoModerator" data-author-fullname="t2_6l4z3" data-replies="0" data-permalink="/r/rust/comments/1abc2de/what_is_the_practical_difference_between_boxdyn/k9aa001/">
+        <p class="parent"><a name="k9aa001"></a></p>
+        <div class="midcol unvoted"><div class="arrow up login-required access-required" role="button" aria-label="upvote" tabindex="0"></div><div class="arrow down login-required access-required" role="button" aria-label="downvote" tabindex="0"></div></div>
+        <div class="entry unvoted">
+          <p class="tagline"><a href="javascript:void(0)" class="expand" onclick="return togglecomment(this)">[–]</a><a href="https://old.reddit.com/user/AutoModerator" class="author may-blank moderator id-t2_6l4z3">AutoModerator</a><span class="userattrs">[<a class="moderator" title="moderator of r/rust, speaking officially" href="/r/rust/about/moderators">M</a>]</span> <span class="score dislikes" title="0">0 points</span><span class="score unvoted" title="1">1 point</span><span class="score likes" title="2">2 points</span> <time title="Tue Nov 14 22:13:25 2023 UTC" datetime="2023-11-14T22:13:25+00:00" class="live-timestamp">1 year ago</time> - <span class="stickied-tagline" title="selected by this subreddit's moderators">stickied comment</span>&nbsp;<a href="javascript:void(0)" class="numchildren" onclick="return togglecomment(this)">(0 children)</a></p>
+          <form action="#" class="usertext warn-on-unload" id="form-t1_k9aa001"><input type="hidden" name="thing_id" value="t1_k9aa001"><div class="usertext-body may-blank-within md-container "><div class="md"><p>Please remember to mark the thread as solved once your question is answered.</p></div></div></form>
+          <ul class="flat-list buttons"><li class="first"><a href="https://old.reddit.com/r/rust/comments/1abc2de/what_is_the_practical_difference_between_boxdyn/k9aa001/" data-event-action="permalink" class="bylink" rel="nofollow">permalink</a></li></ul>
+        </div>
+        <div class="child"></div>
+        <div class="clearleft"></div>
+      </div>
+      <div class="clearleft"></div>
+
+      <div class=" thing id-t1_k9aa002 noncollapsed   comment " id="thing_t1_k9aa002" onclick="click_thing(this)" data-fullname="t1_k9aa002" data-type="comment" data-gildings="0" data-subreddit="rust" data-subreddit-prefixed="r/rust" data-subreddit-fullname="t5_2s7lj" data-subreddit-type="public" data-author="trait_wizard" data-author-fullname="t2_aaaa3" data-replies="3" data-permalink="/r/rust/comments/1abc2de/what_is_the_practical_difference_between_boxdyn/k9aa002/">
+        <p class="parent"><a name="k9aa002"></a></p>
+        <div class="midcol unvoted"><div class="arrow up login-required access-required" role="button" aria-label="upvote" tabindex="0"></div><div class="arrow down login-required access-required" role="button" aria-label="downvote" tabindex="0"></div></div>
+        <div class="entry unvoted">
+          <p class="tagline"><a href="javascript:void(0)" class="expand" onclick="return togglecomment(this)">[–]</a><a href="https://old.reddit.com/user/trait_wizard" class="author may-blank id-t2_aaaa3">trait_wizard</a><span class="userattrs"></span> <span class="score dislikes" title="141">141 points</span><span class="score unvoted" title="142">142 points</span><span class="score likes" title="143">143 points</span> <time title="Tue Nov 14 22:23:20 2023 UTC" datetime="2023-11-14T22:23:20+00:00" class="live-timestamp">1 year ago</time><time class="edited-timestamp" title="last edited 1 year ago" datetime="2023-11-14T22:33:20+00:00">*</time>&nbsp;<a href="javascript:void(0)" class="numchildren" onclick="return togglecomment(this)">(3 children)</a></p>
+          <form action="#" class="usertext warn-on-unload" id="form-t1_k9aa002"><input type="hidden" name="thing_id" value="t1_k9aa002"><div class="usertext-body may-blank-within md-container "><div class="md"><p><code>impl Trait</code> is resolved at compile time (static dispatch), <code>Box&lt;dyn Trait&gt;</code> at run time (dynamic dispatch through a vtable).</p>
+<pre><code>fn make() -&gt; impl Iterator&lt;Item = u32&gt; { 0..3 }
+</code></pre>
+<p>Use <code>dyn</code> when the concrete type is only known at run time. See <a href="https://doc.rust-lang.org/reference/types/trait-object.html">https://doc.rust-lang.org/reference/types/trait-object.html</a> for the details.</p></div></div></form>
+          <ul class="flat-list buttons"><li class="first"><a href="https://old.reddit.com/r/rust/comments/1abc2de/what_is_the_practical_difference_between_boxdyn/k9aa002/" data-event-action="permalink" class="bylink" rel="nofollow">permalink</a></li></ul>
+        </div>
+        <div class="child">
+          <div id="siteTable_t1_k9aa002" class="sitetable listing">
+
+            <div class=" thing id-t1_k9aa003 noncollapsed   comment " id="thing_t1_k9aa003" onclick="click_thing(this)" data-fullname="t1_k9aa003" data-type="comment" data-gildings="0" data-subreddit="rust" data-subreddit-prefixed="r/rust" data-author="ferris_fan" data-author-fullname="t2_aaaa1" data-replies="1" data-permalink="/r/rust/comments/1abc2de/what_is_the_practical_difference_between_boxdyn/k9aa003/">
+              <p class="parent"><a name="k9aa003"></a></p>
+              <div class="midcol unvoted"><div class="arrow up login-required access-required" role="button" aria-label="upvote" tabindex="0"></div><div class="arrow down login-required access-required" role="button" aria-label="downvote" tabindex="0"></div></div>
+              <div class="entry unvoted">
+                <p class="tagline"><a href="javascript:void(0)" class="expand" onclick="return togglecomment(this)">[–]</a><a href="https://old.reddit.com/user/ferris_fan" class="author may-blank submitter id-t2_aaaa1">ferris_fan</a><span class="userattrs">[<a class="submitter" title="submitter" href="/r/rust/comments/1abc2de/what_is_the_practical_difference_between_boxdyn/">S</a>]</span> <span class="score dislikes" title="36">36 points</span><span class="score unvoted" title="37">37 points</span><span class="score likes" title="38">38 points</span> <time title="Tue Nov 14 22:28:20 2023 UTC" datetime="2023-11-14T22:28:20+00:00" class="live-timestamp">1 year ago</time>&nbsp;<a href="javascript:void(0)" class="numchildren" onclick="return togglecomment(this)">(1 child)</a></p>
+                <form action="#" class="usertext warn-on-unload" id="form-t1_k9aa003"><input type="hidden" name="thing_id" value="t1_k9aa003"><div class="usertext-body may-blank-within md-container "><div class="md"><p>Thanks, that clears it up. So a <code>Vec&lt;Box&lt;dyn Shape&gt;&gt;</code> is the case where I really need <code>dyn</code>?</p></div></div></form>
+                <ul class="flat-list buttons"><li class="first"><a href="https://old.reddit.com/r/rust/comments/1abc2de/what_is_the_practical_difference_between_boxdyn/k9aa003/" data-event-action="permalink" class="bylink" rel="nofollow">permalink</a></li></ul>
+              </div>
+              <div class="child">
+                <div id="siteTable_t1_k9aa003" class="sitetable listing">
+
+                  <div class=" thing id-t1_k9aa004 noncollapsed   comment " id="thing_t1_k9aa004" onclick="click_thing(this)" data-fullname="t1_k9aa004" data-type="comment" data-gildings="0" data-subreddit="rust" data-subreddit-prefixed="r/rust" data-author="trait_wizard" data-author-fullname="t2_aaaa3" data-replies="1" data-permalink="/r/rust/comments/1abc2de/what_is_the_practical_difference_between_boxdyn/k9aa004/">
+                    <p class="parent"><a name="k9aa004"></a></p>
+                    <div class="midcol unvoted"><div class="arrow up login-required access-required" role="button" aria-label="upvote" tabindex="0"></div><div class="arrow down login-required access-required" role="button" aria-label="downvote" tabindex="0"></div></div>
+                    <div class="entry unvoted">
+                      <p class="tagline"><a href="javascript:void(0)" class="expand" onclick="return togglecomment(this)">[–]</a><a href="https://old.reddit.com/user/trait_wizard" class="author may-blank id-t2_aaaa3">trait_wizard</a><span class="userattrs"></span> <span class="score dislikes" title="11">11 points</span><span class="score unvoted" title="12">12 points</span><span class="score likes" title="13">13 points</span> <time title="Tue Nov 14 22:30:00 2023 UTC" datetime="2023-11-14T22:30:00+00:00" class="live-timestamp">1 year ago</time>&nbsp;<a href="javascript:void(0)" class="numchildren" onclick="return togglecomment(this)">(1 child)</a></p>
+                      <form action="#" class="usertext warn-on-unload" id="form-t1_k9aa004"><input type="hidden" name="thing_id" value="t1_k9aa004"><div class="usertext-body may-blank-within md-container "><div class="md"><p>Exactly: different concrete types in one collection.</p></div></div></form>
+                      <ul class="flat-list buttons"><li class="first"><a href="https://old.reddit.com/r/rust/comments/1abc2de/what_is_the_practical_difference_between_boxdyn/k9aa004/" data-event-action="permalink" class="bylink" rel="nofollow">permalink</a></li></ul>
+                    </div>
+                    <div class="child">
+                      <div id="siteTable_t1_k9aa004" class="sitetable listing">
+                        <div class=" thing id-t1__ noncollapsed   morerecursion" id="thing_t1__" data-fullname="t1__" data-type="morerecursion">
+                          <p class="parent"></p>
+                          <div class="entry unvoted"><span class="deepthread"><a id="more_t1__" href="/r/rust/comments/1abc2de/what_is_the_practical_difference_between_boxdyn/k9aa004/">continue this thread</a></span></div>
+                          <div class="child"></div>
+                          <div class="clearleft"></div>
+                        </div>
+                        <div class="clearleft"></div>
+                      </div>
+                    </div>
+                    <div class="clearleft"></div>
+                  </div>
+                  <div class="clearleft"></div>
+                </div>
+              </div>
+              <div class="clearleft"></div>
+            </div>
+            <div class="clearleft"></div>
+
+            <div class=" thing id-t1_k9aa005 noncollapsed deleted  comment " id="thing_t1_k9aa005" onclick="click_thing(this)" data-fullname="t1_k9aa005" data-type="comment" data-gildings="0" data-subreddit="rust" data-subreddit-prefixed="r/rust" data-replies="0" data-permalink="/r/rust/comments/1abc2de/what_is_the_practical_difference_between_boxdyn/k9aa005/">
+              <p class="parent"><a name="k9aa005"></a></p>
+              <div class="midcol unvoted"><div class="arrow up login-required access-required" role="button" aria-label="upvote" tabindex="0"></div><div class="arrow down login-required access-required" role="button" aria-label="downvote" tabindex="0"></div></div>
+              <div class="entry unvoted">
+                <p class="tagline"><a href="javascript:void(0)" class="expand" onclick="return togglecomment(this)">[–]</a><em>[deleted]</em> <span class="score dislikes" title="2">2 points</span><span class="score unvoted" title="3">3 points</span><span class="score likes" title="4">4 points</span> <time title="Tue Nov 14 22:31:40 2023 UTC" datetime="2023-11-14T22:31:40+00:00" class="live-timestamp">1 year ago</time>&nbsp;<a href="javascript:void(0)" class="numchildren" onclick="return togglecomment(this)">(0 children)</a></p>
+                <form action="#" class="usertext warn-on-unload" id="form-t1_k9aa005"><input type="hidden" name="thing_id" value="t1_k9aa005"><div class="usertext-body may-blank-within md-container "><div class="md"><p>[deleted]</p></div></div></form>
+                <ul class="flat-list buttons"><li class="first"><a href="https://old.reddit.com/r/rust/comments/1abc2de/what_is_the_practical_difference_between_boxdyn/k9aa005/" data-event-action="permalink" class="bylink" rel="nofollow">permalink</a></li></ul>
+              </div>
+              <div class="child"></div>
+              <div class="clearleft"></div>
+            </div>
+            <div class="clearleft"></div>
+          </div>
+        </div>
+        <div class="clearleft"></div>
+      </div>
+      <div class="clearleft"></div>
+
+      <div class=" thing id-t1_k9aa006 noncollapsed   comment " id="thing_t1_k9aa006" onclick="click_thing(this)" data-fullname="t1_k9aa006" data-type="comment" data-gildings="0" data-subreddit="rust" data-subreddit-prefixed="r/rust" data-author="borrow_checker" data-author-fullname="t2_aaaa4" data-replies="0" data-permalink="/r/rust/comments/1abc2de/what_is_the_practical_difference_between_boxdyn/k9aa006/">
+        <p class="parent"><a name="k9aa006"></a></p>
+        <div class="midcol unvoted"><div class="arrow up login-required access-required" role="button" aria-label="upvote" tabindex="0"></div><div class="arrow down login-required access-required" role="button" aria-label="downvote" tabindex="0"></div></div>
+        <div class="entry unvoted">
+          <p class="tagline"><a href="javascript:void(0)" class="expand" onclick="return togglecomment(this)">[–]</a><a href="https://old.reddit.com/user/borrow_checker" class="author may-blank id-t2_aaaa4">borrow_checker</a><span class="userattrs"></span> <span class="score-hidden" title="this subreddit hides comment scores for 60 minutes">[score hidden]</span> <time title="Tue Nov 14 23:03:20 2023 UTC" datetime="2023-11-14T23:03:20+00:00" class="live-timestamp">1 year ago</time>&nbsp;<a href="javascript:void(0)" class="numchildren" onclick="return togglecomment(this)">(0 children)</a></p>
+          <form action="#" class="usertext warn-on-unload" id="form-t1_k9aa006"><input type="hidden" name="thing_id" value="t1_k9aa006"><div class="usertext-body may-blank-within md-container "><div class="md"><p>One more thing: <code>impl Trait</code> in argument position is just sugar for a generic parameter.</p></div></div></form>
+          <ul class="flat-list buttons"><li class="first"><a href="https://old.reddit.com/r/rust/comments/1abc2de/what_is_the_practical_difference_between_boxdyn/k9aa006/" data-event-action="permalink" class="bylink" rel="nofollow">permalink</a></li></ul>
+        </div>
+        <div class="child"></div>
+        <div class="clearleft"></div>
+      </div>
+      <div class="clearleft"></div>
+
+      <div class=" thing id-t1_k9aa007 noncollapsed   morechildren" id="thing_t1_k9aa007" data-fullname="t1_k9aa007" data-type="morechildren">
+        <p class="parent"></p>
+        <div class="entry unvoted"><div class="morecomments"><span class="morecomments"><a style="font-size: smaller; font-weight: bold" class="button" id="more_t1_k9aa007" href="javascript:void(0)" onclick="return morechildren(this, 't3_1abc2de', 'confidence', 'k9aa007,k9aa008,k9aa009', '0', '')">load more comments</a><span class="gray">&nbsp;(3 replies)</span></span></div></div>
+        <div class="child"></div>
+        <div class="clearleft"></div>
+      </div>
+      <div class="clearleft"></div>
+    </div>
+  </div>
+</div>
+<div class="footer-parent"><div class="footer rounded"><p class="bottommenu">Use of this site constitutes acceptance of the terms.</p></div></div>
+</body>
+</html>

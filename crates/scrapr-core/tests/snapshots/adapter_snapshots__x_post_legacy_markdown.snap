@@ -1,0 +1,30 @@
+---
+source: crates/scrapr-core/tests/adapter_snapshots.rs
+expression: r.markdown
+---
+# Post by Grace Example🦀 (@grace_example)
+
+2023-05-01 12:00 UTC · 12 replies · 34 reposts · 256 likes · 17 bookmarks · 8,904 views
+
+## In reply to
+
+- **Crate Curious (@crate_curious)** · [2023-05-01 11:42 UTC](https://x.com/crate_curious/status/1653001862640566372) · 4 replies · 2 reposts · 19 likes · 1 bookmark · 3,120 views
+  Does cargo's sparse registry protocol work on stable yet, or is it still nightly only?
+
+## The post
+
+Short answer: yes, since the 1.70 release.
+It is the default now, so there is nothing to switch on. Details: [https://blog.example.org/sparse…](https://t.co/Leg4cyL1nk)
+
+Quoting:
+> Sparse is now the default protocol for crates.io.
+
+Media: [image (A bar chart of index update times before and after)](https://pbs.twimg.com/media/FvLeg4cy0001?format=png&name=small), [video](https://pbs.twimg.com/ext_tw_video_thumb/1653006350545846000/pu/img/thumb0001.jpg)
+
+## Replies (2 of 12 shown)
+
+- **Crate Curious (@crate_curious)** · [2023-05-01 12:05 UTC](https://x.com/crate_curious/status/1653007734666166572) · 1 reply · 0 reposts · 8 likes · 0 bookmarks · 640 views
+  That explains why my CI got faster. Thanks!
+
+- **Larry (@lockfile_larry)** · [2023-05-01 13:15 UTC](https://x.com/lockfile_larry/status/1653025224913846672) · 0 replies · 1 repost · 5 likes · 0 bookmarks · 410 views
+  Worth adding: private registries have to opt in on their side.

@@ -1,0 +1,54 @@
+[workspace]
+resolver = "3"
+members = ["crates/scrapr-core", "crates/scrapr-cli"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.94"
+publish = false
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/iliekhotdogs/scrapr"
+
+[workspace.dependencies]
+base64 = "0.22"
+chromiumoxide = "0.9.1"
+chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
+clap = { version = "4.6", features = ["derive", "env"] }
+csv = "1.4"
+dirs = "7"
+dom_smoothie = "0.20"
+encoding_rs = "0.8"
+fastrand = "2"
+flate2 = "1"
+futures = "0.3"
+governor = "0.10"
+regex = "1"
+rmcp = { version = "3.16", default-features = false, features = ["server", "transport-io"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "http2", "gzip", "brotli", "deflate", "zstd", "cookies", "stream", "socks"] }
+robotstxt = "0.3"
+scraper = { version = "0.29", default-features = false, features = ["errors"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "sqlite-bundled"] }
+tempfile = "3"
+thiserror = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "fs", "time", "sync", "io-util", "io-std", "net", "signal"] }
+toml = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+url = "2"
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_SystemInformation", "Win32_System_Threading"] }
+insta = { version = "1.49", features = ["json"] }
+libtest-mimic = "0.8"
+wiremock = "0.6"
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4
+strip = true

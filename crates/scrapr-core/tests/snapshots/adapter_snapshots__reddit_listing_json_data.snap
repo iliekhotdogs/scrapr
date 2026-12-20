@@ -1,0 +1,149 @@
+---
+source: crates/scrapr-core/tests/adapter_snapshots.rs
+expression: summary(&r)
+---
+{
+  "canonical_url": "https://www.reddit.com/r/rust/",
+  "data": {
+    "after": "t3_1abc2dh",
+    "before": null,
+    "items": [
+      {
+        "archived": false,
+        "author": "llogiq",
+        "created": "2023-11-13T08:00:00Z",
+        "created_utc": 1699862400,
+        "domain": null,
+        "edited": null,
+        "flair": "questions megathread",
+        "id": "1abc2df",
+        "is_self": true,
+        "locked": false,
+        "media": [],
+        "num_comments": 87,
+        "over_18": false,
+        "permalink": "https://www.reddit.com/r/rust/comments/1abc2df/hey_rustaceans_got_a_question_ask_here_462023/",
+        "removed": null,
+        "score": 12,
+        "selftext": "Mystified about strings? Borrow checker have you in a headlock? Seek help here!\n\nThere are no stupid questions, only docs that haven't been written yet.",
+        "spoiler": false,
+        "stickied": true,
+        "subreddit": "rust",
+        "title": "Hey Rustaceans! Got a question? Ask here (46/2023)!",
+        "type": "post",
+        "upvote_ratio": 0.88,
+        "url": null
+      },
+      {
+        "archived": false,
+        "author": "release_bot",
+        "created": "2023-11-16T16:00:00Z",
+        "created_utc": 1700150400,
+        "domain": "blog.rust-lang.org",
+        "edited": null,
+        "flair": null,
+        "id": "1abc2dg",
+        "is_self": false,
+        "locked": false,
+        "media": [],
+        "num_comments": 1,
+        "over_18": false,
+        "permalink": "https://www.reddit.com/r/rust/comments/1abc2dg/announcing_rust_1740/",
+        "removed": null,
+        "score": 1024,
+        "selftext": "",
+        "spoiler": false,
+        "stickied": false,
+        "subreddit": "rust",
+        "title": "Announcing Rust 1.74.0",
+        "type": "post",
+        "upvote_ratio": 0.99,
+        "url": "https://blog.rust-lang.org/2023/11/16/Rust-1.74.0.html"
+      },
+      {
+        "archived": false,
+        "author": "ferris_fan",
+        "created": "2023-11-14T22:13:20Z",
+        "created_utc": 1700000000,
+        "domain": null,
+        "edited": null,
+        "flair": "help",
+        "id": "1abc2de",
+        "is_self": true,
+        "locked": false,
+        "media": [],
+        "num_comments": 9,
+        "over_18": false,
+        "permalink": "https://www.reddit.com/r/rust/comments/1abc2de/what_is_the_practical_difference_between_boxdyn/",
+        "removed": null,
+        "score": 321,
+        "selftext": "I keep seeing both in function signatures and I am not sure when to pick which.\n\nThe book has a chapter on trait objects: https://doc.rust-lang.org/book/ch17-02-trait-objects.html\n\n* Is one of them slower?\n* Can I return either from a function?",
+        "spoiler": false,
+        "stickied": false,
+        "subreddit": "rust",
+        "title": "What is the practical difference between Box<dyn Trait> and impl Trait?",
+        "type": "post",
+        "upvote_ratio": 0.97,
+        "url": null
+      },
+      {
+        "archived": true,
+        "author": "[deleted]",
+        "created": "2023-11-17T05:46:40Z",
+        "created_utc": 1700200000,
+        "domain": "reddit.com",
+        "edited": "2023-11-17T06:46:40Z",
+        "flair": null,
+        "id": "1abc2dh",
+        "is_self": false,
+        "locked": true,
+        "media": [
+          "https://preview.redd.it/img001.jpg?width=1920&format=pjpg&auto=webp&s=0000",
+          "https://i.redd.it/img002.gif"
+        ],
+        "num_comments": 0,
+        "over_18": true,
+        "permalink": "https://www.reddit.com/r/rust/comments/1abc2dh/my_crab_cake_looks_like_ferris/",
+        "removed": "moderator",
+        "score": 0,
+        "selftext": "",
+        "spoiler": true,
+        "stickied": false,
+        "subreddit": "rust",
+        "title": "My crab cake looks like Ferris",
+        "type": "post",
+        "upvote_ratio": 0.4,
+        "url": "https://www.reddit.com/gallery/1abc2dh"
+      }
+    ],
+    "kind": "listing"
+  },
+  "links": [
+    {
+      "text": "Hey Rustaceans! Got a question? Ask here (46/2023)!",
+      "url": "https://www.reddit.com/r/rust/comments/1abc2df/hey_rustaceans_got_a_question_ask_here_462023/"
+    },
+    {
+      "text": "Announcing Rust 1.74.0",
+      "url": "https://www.reddit.com/r/rust/comments/1abc2dg/announcing_rust_1740/"
+    },
+    {
+      "text": "Announcing Rust 1.74.0",
+      "url": "https://blog.rust-lang.org/2023/11/16/Rust-1.74.0.html"
+    },
+    {
+      "text": "What is the practical difference between Box<dyn Trait> and impl Trait?",
+      "url": "https://www.reddit.com/r/rust/comments/1abc2de/what_is_the_practical_difference_between_boxdyn/"
+    },
+    {
+      "text": "My crab cake looks like Ferris",
+      "url": "https://www.reddit.com/r/rust/comments/1abc2dh/my_crab_cake_looks_like_ferris/"
+    },
+    {
+      "text": "My crab cake looks like Ferris",
+      "url": "https://www.reddit.com/gallery/1abc2dh"
+    }
+  ],
+  "title": "r/rust",
+  "warnings": []
+}

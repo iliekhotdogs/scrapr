@@ -1,0 +1,120 @@
+---
+source: crates/scrapr-core/tests/adapter_snapshots.rs
+expression: summary(&r)
+---
+{
+  "canonical_url": "https://www.youtube.com/watch?v=jNQXAC9IVRw",
+  "data": {
+    "captions": {
+      "auto": [
+        "de",
+        "en"
+      ],
+      "auto_count": 2,
+      "manual": [
+        "de",
+        "en"
+      ]
+    },
+    "kind": "video",
+    "transcript": {
+      "kind": "manual",
+      "language": "en",
+      "segments": [
+        {
+          "duration": 2.16,
+          "start": 1.2,
+          "text": "All right, so here we are, in front of the elephants"
+        },
+        {
+          "duration": 2.656,
+          "start": 5.318,
+          "text": "the cool thing about these guys is that they have really..."
+        },
+        {
+          "duration": 4.642,
+          "start": 7.974,
+          "text": "really really long trunks"
+        },
+        {
+          "duration": 1.751,
+          "start": 12.616,
+          "text": "and that's cool"
+        },
+        {
+          "duration": 1.312,
+          "start": 14.421,
+          "text": "(baaaaaaaaaaahhh!!)"
+        },
+        {
+          "duration": 2.0,
+          "start": 16.881,
+          "text": "and that's pretty much all there is to say"
+        }
+      ],
+      "text": "All right, so here we are, in front of the elephants the cool thing about these guys is that they have really... really really long trunks and that's cool (baaaaaaaaaaahhh!!) and that's pretty much all there is to say"
+    },
+    "video": {
+      "age_limit": 0,
+      "availability": "public",
+      "categories": [
+        "Film & Animation"
+      ],
+      "channel": "jawed",
+      "channel_id": "UC4QobU6STFB0P71PMvOGN5A",
+      "channel_url": "https://www.youtube.com/channel/UC4QobU6STFB0P71PMvOGN5A",
+      "chapters": [
+        {
+          "end": 5.0,
+          "start": 0.0,
+          "title": "Intro"
+        },
+        {
+          "end": 17.0,
+          "start": 5.0,
+          "title": "The cool thing"
+        },
+        {
+          "end": 19.0,
+          "start": 17.0,
+          "title": "End"
+        }
+      ],
+      "comment_count": 10000000,
+      "description": "Microplastics are accumulating in human brains at an alarming rate\nhttps://www.youtube.com/watch?v=0PT5c1z3LL8\n\n“Nanoplastics and Human Health” with Matthew J Campen, PhD, MSPH\nhttps://www.youtube.com/watch?v=RRBN_4L09Mg\n\n00:00 Intro\n00:05 The cool thing\n00:17 End",
+      "duration": 19.0,
+      "handle": "@jawed",
+      "id": "jNQXAC9IVRw",
+      "language": null,
+      "like_count": 20196768,
+      "live_status": "not_live",
+      "published": "2005-04-24",
+      "published_at": "2005-04-24T03:31:52Z",
+      "tags": [
+        "me at the zoo",
+        "jawed karim",
+        "first youtube video"
+      ],
+      "thumbnail": "https://i.ytimg.com/vi/jNQXAC9IVRw/hqdefault.jpg?sqp=-oaymwEmCOADEOgC8quKqQMa8AEB-AG-AoAC8AGKAgwIABABGFUgWShlMA8=&rs=AOn4CLA9eLBatYv9WbkD4BbZ2Im-biSPTw",
+      "title": "Me at the zoo",
+      "url": "https://www.youtube.com/watch?v=jNQXAC9IVRw",
+      "view_count": 451901301
+    }
+  },
+  "links": [
+    {
+      "text": "jawed",
+      "url": "https://www.youtube.com/channel/UC4QobU6STFB0P71PMvOGN5A"
+    },
+    {
+      "text": "",
+      "url": "https://www.youtube.com/watch?v=0PT5c1z3LL8"
+    },
+    {
+      "text": "",
+      "url": "https://www.youtube.com/watch?v=RRBN_4L09Mg"
+    }
+  ],
+  "title": "Me at the zoo",
+  "warnings": []
+}

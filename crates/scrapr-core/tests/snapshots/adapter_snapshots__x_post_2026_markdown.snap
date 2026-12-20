@@ -1,0 +1,24 @@
+---
+source: crates/scrapr-core/tests/adapter_snapshots.rs
+expression: r.markdown
+---
+# Post by Ada Example 🌊 (@ada_example)
+
+2024-12-14 18:22 UTC · 42 replies · 310 reposts · 2,875 likes · 96 bookmarks
+
+The tide tables for the harbour are finally machine readable.
+
+Two years of asking, one afternoon of parsing. Notes: [example.org/tide-notes…](https://t.co/Fx1eXaMp1e) (thanks @harbour_office) #opendata
+
+Media: [image (A table of high and low water times for December)](https://pbs.twimg.com/media/GeXaMpLe0001?format=jpg&name=large)
+
+## Replies (3 of 42 shown)
+
+- **Harbour Office (@harbour_office)** · [2024-12-14 18:27 UTC](https://x.com/harbour_office/status/1867999918551991383) · 3 replies · 12 reposts · 240 likes · 5 bookmarks · 18,044 views
+  Glad it helps. The January file goes up next week.
+
+- **Kelp & Code (@kelp_and_code)** · [2024-12-14 19:40 UTC](https://x.com/kelp_and_code/status/1868018155385784494) · 1 reply · 0 reposts · 1 like · 0 bookmarks · 902 views
+  Media: [image](https://pbs.twimg.com/media/GeXaMpLe0002?format=jpg&name=large)
+
+- **Marea Baja (@marea_baja)** · [2024-12-15 07:03 UTC](https://x.com/marea_baja/status/1868190230901689605) · 0 replies · 2 reposts · 31 likes · 1 bookmark · 1,260 views
+  ¿Hay planes de publicar también los datos históricos?

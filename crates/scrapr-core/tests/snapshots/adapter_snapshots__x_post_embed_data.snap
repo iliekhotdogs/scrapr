@@ -1,0 +1,55 @@
+---
+source: crates/scrapr-core/tests/adapter_snapshots.rs
+expression: summary(&r)
+---
+{
+  "canonical_url": "https://x.com/ada_example/status/1867998500877242593",
+  "data": {
+    "context": [],
+    "kind": "post",
+    "logged_in": false,
+    "post": {
+      "author_handle": "ada_example",
+      "author_name": "Ada Example 🌊",
+      "created_at": "2024-12-14T18:22:03Z",
+      "id": "1867998500877242593",
+      "lang": "en",
+      "media": [],
+      "metrics": {
+        "bookmarks": null,
+        "likes": null,
+        "replies": null,
+        "reposts": null,
+        "views": null
+      },
+      "quoted_text": null,
+      "text": "The tide tables for the harbour are finally machine readable.\n\nTwo years of asking, one afternoon of parsing. Notes: https://t.co/Fx1eXaMp1e (thanks @harbour_office) #opendata pic.twitter.com/Qz0eXaMp2f",
+      "time_text": "December 14, 2024",
+      "url": "https://x.com/ada_example/status/1867998500877242593"
+    },
+    "replies": [],
+    "reply_stats": {
+      "shown": 0,
+      "total": null
+    },
+    "source": "embed"
+  },
+  "links": [
+    {
+      "text": "Post by Ada Example 🌊 (@ada_example)",
+      "url": "https://x.com/ada_example/status/1867998500877242593"
+    },
+    {
+      "text": "https://t.co/Fx1eXaMp1e",
+      "url": "https://t.co/Fx1eXaMp1e"
+    },
+    {
+      "text": "pic.twitter.com/Qz0eXaMp2f",
+      "url": "https://t.co/Qz0eXaMp2f"
+    }
+  ],
+  "title": "Ada Example 🌊 (@ada_example) on X: \"The tide tables for the harbour are finally machine readable. Two years of asking, one afternoon of…\"",
+  "warnings": [
+    "x_embed_only: this is the post as X's public embed service gives it: text, author and date, without counts, media or replies"
+  ]
+}

@@ -1,0 +1,25 @@
+---
+source: crates/scrapr-core/tests/adapter_snapshots.rs
+expression: r.text
+---
+r/rust
+
+1. Hey Rustaceans! Got a question? Ask here (46/2023)!
+   r/rust · u/llogiq · 12 points (88% upvoted) · 87 comments · 2023-11-13 08:00 UTC · flair: questions megathread
+   https://www.reddit.com/r/rust/comments/1abc2df/hey_rustaceans_got_a_question_ask_here_462023/
+   Mystified about strings? Borrow checker have you in a headlock? Seek help here! There are no stupid questions, only docs that haven't been written yet.
+
+2. Announcing Rust 1.74.0
+   r/rust · u/release_bot · 1024 points (99% upvoted) · 1 comment · 2023-11-16 16:00 UTC
+   https://www.reddit.com/r/rust/comments/1abc2dg/announcing_rust_1740/
+   Link: https://blog.rust-lang.org/2023/11/16/Rust-1.74.0.html
+
+3. What is the practical difference between Box<dyn Trait> and impl Trait?
+   r/rust · u/ferris_fan · 321 points (97% upvoted) · 9 comments · 2023-11-14 22:13 UTC · flair: help
+   https://www.reddit.com/r/rust/comments/1abc2de/what_is_the_practical_difference_between_boxdyn/
+   I keep seeing both in function signatures and I am not sure when to pick which. The book has a chapter on trait objects: https://doc.rust-lang.org/book/ch17-02-trait-objects.html * Is one of them slower? * Can I return either from a function?
+
+4. My crab cake looks like Ferris
+   r/rust · u/[deleted] · 0 points (40% upvoted) · 0 comments · 2023-11-17 05:46 UTC · NSFW · spoiler · locked · archived · removed (moderator)
+   https://www.reddit.com/r/rust/comments/1abc2dh/my_crab_cake_looks_like_ferris/
+   Link: https://www.reddit.com/gallery/1abc2dh

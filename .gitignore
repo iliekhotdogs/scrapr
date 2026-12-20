@@ -1,0 +1,17 @@
+/target/
+**/*.rs.bk
+*.pdb
+
+# local config, cookies, sessions, caches: never commit
+scrapr.toml
+cookies*.txt
+cookies*.json
+*.cookies
+*.sqlite
+*.sqlite-*
+*.db
+*.db-*
+/profiles/
+/.scrapr/
+.env
+.env.*

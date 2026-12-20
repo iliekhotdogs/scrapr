@@ -1,0 +1,13 @@
+---
+source: crates/scrapr-core/tests/adapter_snapshots.rs
+expression: r.markdown
+---
+# Frequently asked questions
+
+## Where do I start?
+
+Read [the book](https://doc.rust-lang.org/book/) and then try https://rustlings.cool/.
+
+## Is this the subreddit for the game?
+
+No. You are looking for r/playrust.

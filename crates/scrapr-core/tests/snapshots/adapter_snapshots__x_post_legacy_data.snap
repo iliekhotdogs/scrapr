@@ -1,0 +1,142 @@
+---
+source: crates/scrapr-core/tests/adapter_snapshots.rs
+expression: summary(&r)
+---
+{
+  "canonical_url": "https://x.com/grace_example/status/1653006350545846472",
+  "data": {
+    "context": [
+      {
+        "author_handle": "crate_curious",
+        "author_name": "Crate Curious",
+        "created_at": "2023-05-01T11:42:10Z",
+        "id": "1653001862640566372",
+        "lang": "en",
+        "media": [],
+        "metrics": {
+          "bookmarks": 1,
+          "likes": 19,
+          "replies": 4,
+          "reposts": 2,
+          "views": 3120
+        },
+        "quoted_text": null,
+        "text": "Does cargo's sparse registry protocol work on stable yet, or is it still nightly only?",
+        "time_text": "May 1, 2023",
+        "url": "https://x.com/crate_curious/status/1653001862640566372"
+      }
+    ],
+    "kind": "post",
+    "logged_in": true,
+    "post": {
+      "author_handle": "grace_example",
+      "author_name": "Grace Example🦀",
+      "created_at": "2023-05-01T12:00:00Z",
+      "id": "1653006350545846472",
+      "lang": "en",
+      "media": [
+        {
+          "alt": "A bar chart of index update times before and after",
+          "kind": "image",
+          "url": "https://pbs.twimg.com/media/FvLeg4cy0001?format=png&name=small"
+        },
+        {
+          "alt": null,
+          "kind": "video",
+          "url": "https://pbs.twimg.com/ext_tw_video_thumb/1653006350545846000/pu/img/thumb0001.jpg"
+        }
+      ],
+      "metrics": {
+        "bookmarks": 17,
+        "likes": 256,
+        "replies": 12,
+        "reposts": 34,
+        "views": 8904
+      },
+      "quoted_text": "Sparse is now the default protocol for crates.io.",
+      "text": "Short answer: yes, since the 1.70 release.\nIt is the default now, so there is nothing to switch on. Details: https://blog.example.org/sparse…",
+      "time_text": "12:00 PM · May 1, 2023",
+      "url": "https://x.com/grace_example/status/1653006350545846472"
+    },
+    "replies": [
+      {
+        "author_handle": "crate_curious",
+        "author_name": "Crate Curious",
+        "created_at": "2023-05-01T12:05:30Z",
+        "id": "1653007734666166572",
+        "lang": "en",
+        "media": [],
+        "metrics": {
+          "bookmarks": 0,
+          "likes": 8,
+          "replies": 1,
+          "reposts": 0,
+          "views": 640
+        },
+        "quoted_text": null,
+        "text": "That explains why my CI got faster. Thanks!",
+        "time_text": "May 1, 2023",
+        "url": "https://x.com/crate_curious/status/1653007734666166572"
+      },
+      {
+        "author_handle": "lockfile_larry",
+        "author_name": "Larry",
+        "created_at": "2023-05-01T13:15:00Z",
+        "id": "1653025224913846672",
+        "lang": "en",
+        "media": [],
+        "metrics": {
+          "bookmarks": 0,
+          "likes": 5,
+          "replies": 0,
+          "reposts": 1,
+          "views": 410
+        },
+        "quoted_text": null,
+        "text": "Worth adding: private registries have to opt in on their side.",
+        "time_text": "May 1, 2023",
+        "url": "https://x.com/lockfile_larry/status/1653025224913846672"
+      }
+    ],
+    "reply_stats": {
+      "shown": 2,
+      "total": 12
+    },
+    "source": "page"
+  },
+  "links": [
+    {
+      "text": "Post by Grace Example🦀 (@grace_example)",
+      "url": "https://x.com/grace_example/status/1653006350545846472"
+    },
+    {
+      "text": "https://blog.example.org/sparse…",
+      "url": "https://t.co/Leg4cyL1nk"
+    },
+    {
+      "text": "image",
+      "url": "https://pbs.twimg.com/media/FvLeg4cy0001?format=png&name=small"
+    },
+    {
+      "text": "video",
+      "url": "https://pbs.twimg.com/ext_tw_video_thumb/1653006350545846000/pu/img/thumb0001.jpg"
+    },
+    {
+      "text": "Post by Crate Curious (@crate_curious)",
+      "url": "https://x.com/crate_curious/status/1653001862640566372"
+    },
+    {
+      "text": "Post by Crate Curious (@crate_curious)",
+      "url": "https://x.com/crate_curious/status/1653007734666166572"
+    },
+    {
+      "text": "Post by Larry (@lockfile_larry)",
+      "url": "https://x.com/lockfile_larry/status/1653025224913846672"
+    }
+  ],
+  "title": "Grace Example🦀 (@grace_example) on X: \"Short answer: yes, since the 1.70 release. It is the default now, so there is nothing to switch on.…\"",
+  "warnings": [
+    "x_best_effort: read from the page as rendered, which x.com changes without notice",
+    "x_replies_partial: 2 of 12 replies are included"
+  ]
+}

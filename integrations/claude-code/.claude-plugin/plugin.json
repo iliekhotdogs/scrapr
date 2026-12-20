@@ -1,0 +1,13 @@
+{
+  "name": "scrapr",
+  "version": "0.1.0",
+  "description": "Read the web through scrapr: pages, Reddit threads, YouTube transcripts and X posts as clean, cited data, with your own saved logins.",
+  "author": {
+    "name": "iliekhotdogs",
+    "url": "https://github.com/iliekhotdogs"
+  },
+  "homepage": "https://github.com/iliekhotdogs/scrapr",
+  "repository": "https://github.com/iliekhotdogs/scrapr",
+  "license": "MIT OR Apache-2.0",
+  "keywords": ["web", "scraping", "reddit", "youtube", "mcp"]
+}

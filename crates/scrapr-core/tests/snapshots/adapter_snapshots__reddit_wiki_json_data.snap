@@ -1,0 +1,24 @@
+---
+source: crates/scrapr-core/tests/adapter_snapshots.rs
+expression: summary(&r)
+---
+{
+  "canonical_url": "https://www.reddit.com/r/rust/wiki/faq/",
+  "data": {
+    "kind": "wiki",
+    "revised": "2023-07-22T04:26:40Z",
+    "revised_by": "llogiq"
+  },
+  "links": [
+    {
+      "text": "the book",
+      "url": "https://doc.rust-lang.org/book/"
+    },
+    {
+      "text": "",
+      "url": "https://rustlings.cool/"
+    }
+  ],
+  "title": "r/rust wiki: faq",
+  "warnings": []
+}

@@ -1,0 +1,147 @@
+---
+source: crates/scrapr-core/tests/adapter_snapshots.rs
+expression: summary(&r)
+---
+{
+  "canonical_url": "https://www.reddit.com/r/rust/comments/1abc2de/what_is_the_practical_difference_between_boxdyn/",
+  "data": {
+    "comment_stats": {
+      "continue_threads": 1,
+      "not_loaded": 3,
+      "returned": 6,
+      "total_reported": 9
+    },
+    "comments": [
+      {
+        "author": "AutoModerator",
+        "body": "Please remember to mark the thread as solved once your question is answered.",
+        "created": "2023-11-14T22:13:25Z",
+        "created_utc": 1700000005,
+        "depth": 0,
+        "distinguished": "moderator",
+        "edited": null,
+        "id": "k9aa001",
+        "is_submitter": false,
+        "parent_id": "t3_1abc2de",
+        "permalink": "https://www.reddit.com/r/rust/comments/1abc2de/what_is_the_practical_difference_between_boxdyn/k9aa001/",
+        "score": 1,
+        "stickied": true
+      },
+      {
+        "author": "trait_wizard",
+        "body": "`impl Trait` is resolved at compile time (static dispatch), `Box<dyn Trait>` at run time (dynamic dispatch through a vtable).\n\n```\nfn make() -> impl Iterator<Item = u32> { 0..3 }\n```\n\nUse `dyn` when the concrete type is only known at run time. See [https://doc.rust-lang.org/reference/types/trait-object.html](https://doc.rust-lang.org/reference/types/trait-object.html) for the details.",
+        "created": "2023-11-14T22:23:20Z",
+        "created_utc": 1700000600,
+        "depth": 0,
+        "distinguished": null,
+        "edited": "2023-11-14T22:33:20Z",
+        "id": "k9aa002",
+        "is_submitter": false,
+        "parent_id": "t3_1abc2de",
+        "permalink": "https://www.reddit.com/r/rust/comments/1abc2de/what_is_the_practical_difference_between_boxdyn/k9aa002/",
+        "score": 142,
+        "stickied": false
+      },
+      {
+        "author": "ferris_fan",
+        "body": "Thanks, that clears it up. So a `Vec<Box<dyn Shape>>` is the case where I really need `dyn`?",
+        "created": "2023-11-14T22:28:20Z",
+        "created_utc": 1700000900,
+        "depth": 1,
+        "distinguished": null,
+        "edited": null,
+        "id": "k9aa003",
+        "is_submitter": true,
+        "parent_id": "t1_k9aa002",
+        "permalink": "https://www.reddit.com/r/rust/comments/1abc2de/what_is_the_practical_difference_between_boxdyn/k9aa003/",
+        "score": 37,
+        "stickied": false
+      },
+      {
+        "author": "trait_wizard",
+        "body": "Exactly: different concrete types in one collection.",
+        "created": "2023-11-14T22:30:00Z",
+        "created_utc": 1700001000,
+        "depth": 2,
+        "distinguished": null,
+        "edited": null,
+        "id": "k9aa004",
+        "is_submitter": false,
+        "parent_id": "t1_k9aa003",
+        "permalink": "https://www.reddit.com/r/rust/comments/1abc2de/what_is_the_practical_difference_between_boxdyn/k9aa004/",
+        "score": 12,
+        "stickied": false
+      },
+      {
+        "author": "[deleted]",
+        "body": "[deleted]",
+        "created": "2023-11-14T22:31:40Z",
+        "created_utc": 1700001100,
+        "depth": 1,
+        "distinguished": null,
+        "edited": null,
+        "id": "k9aa005",
+        "is_submitter": false,
+        "parent_id": "t1_k9aa002",
+        "permalink": "https://www.reddit.com/r/rust/comments/1abc2de/what_is_the_practical_difference_between_boxdyn/k9aa005/",
+        "score": 3,
+        "stickied": false
+      },
+      {
+        "author": "borrow_checker",
+        "body": "One more thing: `impl Trait` in argument position is just sugar for a generic parameter.",
+        "created": "2023-11-14T23:03:20Z",
+        "created_utc": 1700003000,
+        "depth": 0,
+        "distinguished": null,
+        "edited": null,
+        "id": "k9aa006",
+        "is_submitter": false,
+        "parent_id": "t3_1abc2de",
+        "permalink": "https://www.reddit.com/r/rust/comments/1abc2de/what_is_the_practical_difference_between_boxdyn/k9aa006/",
+        "score": null,
+        "stickied": false
+      }
+    ],
+    "kind": "thread",
+    "post": {
+      "archived": false,
+      "author": "ferris_fan",
+      "created": "2023-11-14T22:13:20Z",
+      "created_utc": 1700000000,
+      "domain": null,
+      "edited": null,
+      "flair": "help",
+      "id": "1abc2de",
+      "is_self": true,
+      "locked": false,
+      "media": [],
+      "num_comments": 9,
+      "over_18": false,
+      "permalink": "https://www.reddit.com/r/rust/comments/1abc2de/what_is_the_practical_difference_between_boxdyn/",
+      "removed": null,
+      "score": 321,
+      "selftext": "I keep seeing both in function signatures and I am not sure when to pick which.\n\nThe book has a chapter on trait objects: [https://doc.rust-lang.org/book/ch17-02-trait-objects.html](https://doc.rust-lang.org/book/ch17-02-trait-objects.html)\n\n- Is one of them slower?\n- Can I return either from a function?",
+      "spoiler": false,
+      "stickied": false,
+      "subreddit": "rust",
+      "title": "What is the practical difference between Box<dyn Trait> and impl Trait?",
+      "upvote_ratio": null,
+      "url": null
+    }
+  },
+  "links": [
+    {
+      "text": "",
+      "url": "https://doc.rust-lang.org/book/ch17-02-trait-objects.html"
+    },
+    {
+      "text": "",
+      "url": "https://doc.rust-lang.org/reference/types/trait-object.html"
+    }
+  ],
+  "title": "What is the practical difference between Box<dyn Trait> and impl Trait?",
+  "warnings": [
+    "comments_partial: 3 more comments were not loaded; 1 deeper reply chain(s) were cut off"
+  ]
+}

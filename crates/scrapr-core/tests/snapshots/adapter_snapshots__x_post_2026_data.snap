@@ -1,0 +1,143 @@
+---
+source: crates/scrapr-core/tests/adapter_snapshots.rs
+expression: summary(&r)
+---
+{
+  "canonical_url": "https://x.com/ada_example/status/1867998500877242593",
+  "data": {
+    "context": [],
+    "kind": "post",
+    "logged_in": false,
+    "post": {
+      "author_handle": "ada_example",
+      "author_name": "Ada Example 🌊",
+      "created_at": "2024-12-14T18:22:03Z",
+      "id": "1867998500877242593",
+      "lang": "en",
+      "media": [
+        {
+          "alt": "A table of high and low water times for December",
+          "kind": "image",
+          "url": "https://pbs.twimg.com/media/GeXaMpLe0001?format=jpg&name=large"
+        }
+      ],
+      "metrics": {
+        "bookmarks": 96,
+        "likes": 2875,
+        "replies": 42,
+        "reposts": 310,
+        "views": null
+      },
+      "quoted_text": null,
+      "text": "The tide tables for the harbour are finally machine readable.\n\nTwo years of asking, one afternoon of parsing. Notes: example.org/tide-notes… (thanks @harbour_office) #opendata",
+      "time_text": "6:22 PM · Dec 14, 2024",
+      "url": "https://x.com/ada_example/status/1867998500877242593"
+    },
+    "replies": [
+      {
+        "author_handle": "harbour_office",
+        "author_name": "Harbour Office",
+        "created_at": "2024-12-14T18:27:41Z",
+        "id": "1867999918551991383",
+        "lang": "en",
+        "media": [],
+        "metrics": {
+          "bookmarks": 5,
+          "likes": 240,
+          "replies": 3,
+          "reposts": 12,
+          "views": 18044
+        },
+        "quoted_text": null,
+        "text": "Glad it helps. The January file goes up next week.",
+        "time_text": "Dec 14, 2024",
+        "url": "https://x.com/harbour_office/status/1867999918551991383"
+      },
+      {
+        "author_handle": "kelp_and_code",
+        "author_name": "Kelp & Code",
+        "created_at": "2024-12-14T19:40:09Z",
+        "id": "1868018155385784494",
+        "lang": null,
+        "media": [
+          {
+            "alt": null,
+            "kind": "image",
+            "url": "https://pbs.twimg.com/media/GeXaMpLe0002?format=jpg&name=large"
+          }
+        ],
+        "metrics": {
+          "bookmarks": 0,
+          "likes": 1,
+          "replies": 1,
+          "reposts": 0,
+          "views": 902
+        },
+        "quoted_text": null,
+        "text": "",
+        "time_text": "Dec 14, 2024",
+        "url": "https://x.com/kelp_and_code/status/1868018155385784494"
+      },
+      {
+        "author_handle": "marea_baja",
+        "author_name": "Marea Baja",
+        "created_at": "2024-12-15T07:03:55Z",
+        "id": "1868190230901689605",
+        "lang": "es",
+        "media": [],
+        "metrics": {
+          "bookmarks": 1,
+          "likes": 31,
+          "replies": 0,
+          "reposts": 2,
+          "views": 1260
+        },
+        "quoted_text": null,
+        "text": "¿Hay planes de publicar también los datos históricos?",
+        "time_text": "Dec 15, 2024",
+        "url": "https://x.com/marea_baja/status/1868190230901689605"
+      }
+    ],
+    "reply_stats": {
+      "shown": 3,
+      "total": 42
+    },
+    "source": "page"
+  },
+  "links": [
+    {
+      "text": "Post by Ada Example 🌊 (@ada_example)",
+      "url": "https://x.com/ada_example/status/1867998500877242593"
+    },
+    {
+      "text": "example.org/tide-notes…",
+      "url": "https://t.co/Fx1eXaMp1e"
+    },
+    {
+      "text": "image",
+      "url": "https://pbs.twimg.com/media/GeXaMpLe0001?format=jpg&name=large"
+    },
+    {
+      "text": "image",
+      "url": "https://pbs.twimg.com/media/GeXaMpLe0002?format=jpg&name=large"
+    },
+    {
+      "text": "Post by Harbour Office (@harbour_office)",
+      "url": "https://x.com/harbour_office/status/1867999918551991383"
+    },
+    {
+      "text": "Post by Kelp & Code (@kelp_and_code)",
+      "url": "https://x.com/kelp_and_code/status/1868018155385784494"
+    },
+    {
+      "text": "Post by Marea Baja (@marea_baja)",
+      "url": "https://x.com/marea_baja/status/1868190230901689605"
+    }
+  ],
+  "title": "Ada Example 🌊 (@ada_example) on X: \"The tide tables for the harbour are finally machine readable. Two years of asking, one afternoon of…\"",
+  "warnings": [
+    "x_best_effort: read from the page as rendered, which x.com changes without notice",
+    "x_logged_out: read without a login; x.com shows visitors only some of the replies",
+    "x_replies_partial: 3 of 42 replies are included"
+  ]
+}

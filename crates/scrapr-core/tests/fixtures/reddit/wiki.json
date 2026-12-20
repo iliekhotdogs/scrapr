@@ -1,0 +1,18 @@
+{
+  "kind": "wikipage",
+  "data": {
+    "content_md": "# Frequently asked questions\n\n## Where do I start?\n\nRead [the book](https://doc.rust-lang.org/book/) and then try https://rustlings.cool/.\n\n## Is this the subreddit for the game?\n\nNo. You are looking for r/playrust.\n",
+    "may_revise": false,
+    "reason": null,
+    "revision_date": 1690000000,
+    "revision_by": {
+      "kind": "t2",
+      "data": {
+        "name": "llogiq",
+        "id": "aaaa2"
+      }
+    },
+    "revision_id": "00000000-0000-0000-0000-000000000001",
+    "content_html": "<div class=\"md wiki\"><h1>Frequently asked questions</h1></div>"
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "name": "scrapr",
+  "description": "scrapr: read web pages, Reddit threads, YouTube transcripts and X posts as clean, cited data, with your own saved logins.",
+  "owner": {
+    "name": "iliekhotdogs",
+    "url": "https://github.com/iliekhotdogs"
+  },
+  "plugins": [
+    {
+      "name": "scrapr",
+      "source": "./integrations/claude-code",
+      "description": "The scrapr MCP server (fetch, crawl, extract, transcript, reddit_thread) plus a skill that says when to use each. Needs the scrapr binary on PATH."
+    }
+  ]
+}

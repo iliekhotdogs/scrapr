@@ -1,0 +1,66 @@
+---
+source: crates/scrapr-core/tests/adapter_snapshots.rs
+expression: segments
+---
+[
+  {
+    "start": 0.28,
+    "duration": 1.91,
+    "text": "I want to introduce uh someone who's"
+  },
+  {
+    "start": 2.2,
+    "duration": 1.87,
+    "text": "going to introduce our keynote speaker I"
+  },
+  {
+    "start": 4.08,
+    "duration": 1.91,
+    "text": "want to bring up Alex Rosenberg he's the"
+  },
+  {
+    "start": 6.0,
+    "duration": 2.15,
+    "text": "manager of platform architecture for"
+  },
+  {
+    "start": 8.16,
+    "duration": 11.15,
+    "text": "Sony"
+  },
+  {
+    "start": 19.32,
+    "duration": 3.39,
+    "text": "PlayStation so uh I got asked who from"
+  },
+  {
+    "start": 22.72,
+    "duration": 1.549,
+    "text": "the games industry should come talk to"
+  },
+  {
+    "start": 24.279,
+    "duration": 2.31,
+    "text": "this crowd uh you know the games"
+  },
+  {
+    "start": 26.599,
+    "duration": 1.91,
+    "text": "industry is largely well the console"
+  },
+  {
+    "start": 28.519,
+    "duration": 2.83,
+    "text": "game industry is largely C++ based so"
+  },
+  {
+    "start": 31.359,
+    "duration": 2.03,
+    "text": "really there's only one name for me and"
+  },
+  {
+    "start": 33.399,
+    "duration": 1.431,
+    "text": "that's uh who we're going to see today"
+  }
+]

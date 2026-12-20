@@ -1,0 +1,82 @@
+---
+source: crates/scrapr-core/tests/adapter_snapshots.rs
+expression: summary(&r)
+---
+{
+  "canonical_url": "https://www.reddit.com/user/trait_wizard/",
+  "data": {
+    "after": null,
+    "before": null,
+    "items": [
+      {
+        "author": "trait_wizard",
+        "body": "`impl Trait` is resolved at compile time (static dispatch), `Box<dyn Trait>` at run time (dynamic dispatch through a vtable).\n\n    fn make() -> impl Iterator<Item = u32> { 0..3 }\n\nUse `dyn` when the concrete type is only known at run time. See https://doc.rust-lang.org/reference/types/trait-object.html for the details.",
+        "created": "2023-11-14T22:23:20Z",
+        "created_utc": 1700000600,
+        "depth": 0,
+        "distinguished": null,
+        "edited": "2023-11-14T22:33:20Z",
+        "id": "k9aa002",
+        "is_submitter": false,
+        "link_title": "What is the practical difference between Box<dyn Trait> and impl Trait?",
+        "parent_id": "t3_1abc2de",
+        "permalink": "https://www.reddit.com/r/rust/comments/1abc2de/what_is_the_practical_difference_between_boxdyn/k9aa002/",
+        "score": 142,
+        "stickied": false,
+        "subreddit": "rust",
+        "type": "comment"
+      },
+      {
+        "archived": false,
+        "author": "trait_wizard",
+        "created": "2023-11-03T08:26:40Z",
+        "created_utc": 1699000000,
+        "domain": null,
+        "edited": null,
+        "flair": null,
+        "id": "1abc2di",
+        "is_self": true,
+        "locked": false,
+        "media": [],
+        "num_comments": 1,
+        "over_18": false,
+        "permalink": "https://www.reddit.com/r/learnrust/comments/1abc2di/a_short_guide_to_trait_objects/",
+        "removed": null,
+        "score": 1,
+        "selftext": "I wrote up what I keep explaining in comments.",
+        "spoiler": false,
+        "stickied": false,
+        "subreddit": "learnrust",
+        "title": "A short guide to trait objects",
+        "type": "post",
+        "upvote_ratio": 1.0,
+        "url": null
+      },
+      {
+        "description": "A place for all things related to the Rust programming language, an open-source systems language that emphasizes performance, reliability, and productivity.",
+        "name": "rust",
+        "subscribers": 300000,
+        "title": "The Rust Programming Language",
+        "type": "subreddit",
+        "url": "https://www.reddit.com/r/rust/"
+      }
+    ],
+    "kind": "listing"
+  },
+  "links": [
+    {
+      "text": "comment",
+      "url": "https://www.reddit.com/r/rust/comments/1abc2de/what_is_the_practical_difference_between_boxdyn/k9aa002/"
+    },
+    {
+      "text": "A short guide to trait objects",
+      "url": "https://www.reddit.com/r/learnrust/comments/1abc2di/a_short_guide_to_trait_objects/"
+    },
+    {
+      "text": "r/rust",
+      "url": "https://www.reddit.com/r/rust/"
+    }
+  ],
+  "title": "u/trait_wizard",
+  "warnings": []
+}

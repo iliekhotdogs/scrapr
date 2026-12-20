@@ -1,0 +1,37 @@
+---
+source: crates/scrapr-core/tests/adapter_snapshots.rs
+expression: r.text
+---
+What is the practical difference between Box<dyn Trait> and impl Trait?
+r/rust · u/ferris_fan · 321 points (97% upvoted) · 9 comments · 2023-11-14 22:13 UTC · flair: help
+
+I keep seeing both in function signatures and I am not sure when to pick which.
+
+The book has a chapter on trait objects: https://doc.rust-lang.org/book/ch17-02-trait-objects.html
+
+* Is one of them slower?
+* Can I return either from a function?
+
+Comments (6 of 9)
+
+u/AutoModerator · 1 point · 2023-11-14 22:13 UTC · moderator · pinned
+Please remember to mark the thread as solved once your question is answered.
+
+u/trait_wizard · 142 points · 2023-11-14 22:23 UTC · edited
+`impl Trait` is resolved at compile time (static dispatch), `Box<dyn Trait>` at run time (dynamic dispatch through a vtable).
+
+    fn make() -> impl Iterator<Item = u32> { 0..3 }
+
+Use `dyn` when the concrete type is only known at run time. See https://doc.rust-lang.org/reference/types/trait-object.html for the details.
+
+  u/ferris_fan · 37 points · 2023-11-14 22:28 UTC · OP
+  Thanks, that clears it up. So a `Vec<Box<dyn Shape>>` is the case where I really need `dyn`?
+
+    u/trait_wizard · 12 points · 2023-11-14 22:30 UTC
+    Exactly: different concrete types in one collection.
+
+  u/[deleted] · 3 points · 2023-11-14 22:31 UTC
+  [deleted]
+
+u/borrow_checker · score hidden · 2023-11-14 23:03 UTC
+One more thing: `impl Trait` in argument position is just sugar for a generic parameter.

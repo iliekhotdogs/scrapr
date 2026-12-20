@@ -1,0 +1,84 @@
+---
+source: crates/scrapr-core/tests/adapter_snapshots.rs
+expression: summary(&r)
+---
+{
+  "canonical_url": "https://www.youtube.com/watch?v=jNQXAC9IVRw",
+  "data": {
+    "captions": {
+      "auto": [],
+      "auto_count": 0,
+      "manual": []
+    },
+    "comments": [
+      {
+        "author": "@first",
+        "by_uploader": false,
+        "id": "Ugw1",
+        "like_count": 1200,
+        "parent": null,
+        "pinned": true,
+        "published_at": "2023-11-14T22:13:20Z",
+        "text": "The first\nvideo!"
+      },
+      {
+        "author": "@jawed",
+        "by_uploader": true,
+        "id": "Ugw1.r1",
+        "like_count": 3,
+        "parent": "Ugw1",
+        "pinned": false,
+        "published_at": "2023-11-14T22:15:00Z",
+        "text": "Indeed."
+      }
+    ],
+    "kind": "video",
+    "transcript": null,
+    "video": {
+      "age_limit": 0,
+      "availability": "public",
+      "categories": [
+        "Film & Animation"
+      ],
+      "channel": "jawed",
+      "channel_id": "UC4QobU6STFB0P71PMvOGN5A",
+      "channel_url": "https://www.youtube.com/channel/UC4QobU6STFB0P71PMvOGN5A",
+      "chapters": [],
+      "comment_count": 10000000,
+      "description": "Microplastics are accumulating in human brains at an alarming rate\nhttps://www.youtube.com/watch?v=0PT5c1z3LL8\n\n“Nanoplastics and Human Health” with Matthew J Campen, PhD, MSPH\nhttps://www.youtube.com/watch?v=RRBN_4L09Mg\n\n00:00 Intro\n00:05 The cool thing\n00:17 End",
+      "duration": 19.0,
+      "handle": "@jawed",
+      "id": "jNQXAC9IVRw",
+      "language": null,
+      "like_count": 20196768,
+      "live_status": "not_live",
+      "published": "2005-04-24",
+      "published_at": "2005-04-24T03:31:52Z",
+      "tags": [
+        "me at the zoo",
+        "jawed karim",
+        "first youtube video"
+      ],
+      "thumbnail": "https://i.ytimg.com/vi/jNQXAC9IVRw/hqdefault.jpg?sqp=-oaymwEmCOADEOgC8quKqQMa8AEB-AG-AoAC8AGKAgwIABABGFUgWShlMA8=&rs=AOn4CLA9eLBatYv9WbkD4BbZ2Im-biSPTw",
+      "title": "Me at the zoo",
+      "url": "https://www.youtube.com/watch?v=jNQXAC9IVRw",
+      "view_count": 451901301
+    }
+  },
+  "links": [
+    {
+      "text": "jawed",
+      "url": "https://www.youtube.com/channel/UC4QobU6STFB0P71PMvOGN5A"
+    },
+    {
+      "text": "",
+      "url": "https://www.youtube.com/watch?v=0PT5c1z3LL8"
+    },
+    {
+      "text": "",
+      "url": "https://www.youtube.com/watch?v=RRBN_4L09Mg"
+    }
+  ],
+  "title": "Me at the zoo",
+  "warnings": []
+}

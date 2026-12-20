@@ -1,0 +1,11 @@
+---
+source: crates/scrapr-core/tests/adapter_snapshots.rs
+expression: r.markdown
+---
+# Post by Ada Example 🌊 (@ada_example)
+
+2024-12-14 18:22 UTC
+
+The tide tables for the harbour are finally machine readable.
+
+Two years of asking, one afternoon of parsing. Notes: [https://t.co/Fx1eXaMp1e](https://t.co/Fx1eXaMp1e) (thanks @harbour_office) #opendata [pic.twitter.com/Qz0eXaMp2f](https://t.co/Qz0eXaMp2f)
