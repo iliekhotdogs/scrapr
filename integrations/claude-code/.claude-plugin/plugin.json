@@ -1,6 +1,6 @@
 {
   "name": "scrapr",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Read the web through scrapr: pages, Reddit threads, YouTube transcripts and X posts as clean, cited data, with your own saved logins.",
   "author": {
     "name": "iliekhotdogs",

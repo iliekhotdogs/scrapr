@@ -71,6 +71,12 @@ pub async fn login(g: &GlobalArgs, args: LoginArgs) -> Result<u8, CliError> {
          store what you type."
     );
 
+    eprintln!(
+        "Many sites (LinkedIn, Instagram and Facebook among them) forbid automated reading in \
+         their terms and may limit or close an account that does it. Whether to use yours is \
+         your call."
+    );
+
     let opened = engine
         .open_login_window(&site, args.close_after.map(Duration::from_secs))
         .await;

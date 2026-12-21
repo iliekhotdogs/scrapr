@@ -4,6 +4,7 @@
 use crate::detect::{PageFacts, detect_block, detect_js_shell, detect_login_wall, status_for_http};
 use crate::extract::{ExtractOptions, clean_text, extract_html};
 use crate::http::{ContentKind, content_kind, decode_text};
+use crate::pdf::pdf_pages;
 use crate::result::{AdapterKind, FetchResult, Method, Status};
 use serde_json::{Value, json};
 use url::Url;
@@ -71,6 +72,7 @@ pub fn analyze_page(
     }
     let code = input.http_status.unwrap_or(200);
 
+    let mut pdf = None;
     let (kind, html, text_body, mime) = match input.body {
         PageBody::Html(html) => (
             ContentKind::Html,
@@ -86,6 +88,10 @@ pub fn analyze_page(
             let kind = content_kind(mime.as_deref(), &bytes);
             match kind {
                 ContentKind::Binary(_) => (kind, None, None, mime),
+                ContentKind::Pdf => {
+                    pdf = Some(bytes);
+                    (kind, None, None, mime)
+                }
                 ContentKind::Html => {
                     let html = decode_text(&bytes, content_type.as_deref());
                     (kind, Some(html), None, mime)
@@ -194,11 +200,39 @@ pub fn analyze_page(
                 facts: Some(facts),
             }
         }
+        ContentKind::Pdf => {
+            if !(200..300).contains(&code) {
+                result.status = status_for_http(code);
+                result.error = Some(format!("HTTP {code}"));
+            } else if input.truncated {
+                // The index of a PDF is at its end: a cut file is no file.
+                result.status = Status::Error;
+                result.error = Some("the PDF is larger than max_body_bytes".into());
+            } else {
+                match pdf_pages(&pdf.unwrap_or_default()) {
+                    Ok(pages) => {
+                        result.set_data("pages", json!(pages.len()));
+                        result.text = pages.join("\n\n").trim().to_string();
+                        result.markdown = result.text.clone();
+                        result.status = Status::Ok;
+                    }
+                    Err(reason) => {
+                        result.status = Status::Error;
+                        result.error = Some(reason);
+                    }
+                }
+            }
+            Analysis {
+                result,
+                js_shell: None,
+                facts: None,
+            }
+        }
         ContentKind::Binary(m) => {
             if (200..300).contains(&code) {
                 result.status = Status::Error;
                 result.error = Some(format!(
-                    "unsupported content type `{m}` (scrapr reads HTML, JSON, XML and text)"
+                    "unsupported content type `{m}` (scrapr reads HTML, PDF, JSON, XML and text)"
                 ));
             } else {
                 result.status = status_for_http(code);

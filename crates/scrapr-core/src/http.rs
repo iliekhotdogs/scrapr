@@ -421,7 +421,8 @@ pub enum ContentKind {
     Json,
     Xml,
     Text,
-    /// Something scrapr does not read (PDF, images, archives, ...).
+    Pdf,
+    /// Something scrapr does not read (images, archives, ...).
     Binary(String),
 }
 
@@ -435,6 +436,7 @@ pub fn content_kind(mime: Option<&str>, body: &[u8]) -> ContentKind {
             return ContentKind::Json;
         }
         "text/xml" | "application/xml" => return ContentKind::Xml,
+        "application/pdf" | "application/x-pdf" => return ContentKind::Pdf,
         "application/javascript"
         | "application/x-javascript"
         | "application/yaml"
@@ -461,6 +463,9 @@ pub fn content_kind(mime: Option<&str>, body: &[u8]) -> ContentKind {
         return ContentKind::Binary(mime);
     }
     // Sniff.
+    if body.starts_with(b"%PDF-") {
+        return ContentKind::Pdf;
+    }
     let head = &body[..body.len().min(2048)];
     if head.contains(&0) {
         return ContentKind::Binary("application/octet-stream".into());
@@ -580,7 +585,7 @@ mod tests {
         assert_eq!(content_kind(Some("text/markdown"), b""), ContentKind::Text);
         assert_eq!(
             content_kind(Some("application/pdf"), b"%PDF-1.7"),
-            ContentKind::Binary("application/pdf".into())
+            ContentKind::Pdf
         );
         assert_eq!(
             content_kind(Some("image/png"), b""),

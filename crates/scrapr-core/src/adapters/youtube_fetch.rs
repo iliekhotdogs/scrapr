@@ -15,7 +15,7 @@ use crate::config::{find_yt_dlp, is_language_code};
 use crate::cookies::{ImportedCookie, to_netscape};
 use crate::engine::{FetchOptions, Mode, Scrapr};
 use crate::procguard::KillGroup;
-use crate::result::{AdapterKind, FetchResult, Method, Status};
+use crate::result::{AdapterKind, FetchResult, Method, Status, ViewedAs};
 use serde_json::Value;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -422,6 +422,10 @@ impl Scrapr {
             return result;
         };
 
+        if session.is_some() {
+            // Refused as a visitor, answered with the session.
+            result.viewed_as = ViewedAs::LoggedIn;
+        }
         let video = youtube::parse_info(&info);
         if video.title.is_empty() && ignore_formats {
             // With format errors ignored yt-dlp also plays down "this video

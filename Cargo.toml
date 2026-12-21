@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/scrapr-core", "crates/scrapr-cli"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.94"
 publish = false
@@ -23,6 +23,7 @@ fastrand = "2"
 flate2 = "1"
 futures = "0.3"
 governor = "0.10"
+pdf-extract = "0.12.1"
 regex = "1"
 rmcp = { version = "3.16", default-features = false, features = ["server", "transport-io"] }
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "http2", "gzip", "brotli", "deflate", "zstd", "cookies", "stream", "socks"] }

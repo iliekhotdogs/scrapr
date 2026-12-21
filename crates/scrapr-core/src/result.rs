@@ -63,6 +63,19 @@ impl Method {
     }
 }
 
+/// Who the site took scrapr for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ViewedAs {
+    /// Nobody in particular: no login was sent, or the site ignored it.
+    #[default]
+    Visitor,
+    /// The user's saved login, and there is evidence the site accepted it.
+    LoggedIn,
+    /// A login may have been sent, but nothing shows how the site took it.
+    Unknown,
+}
+
 /// Which adapter produced the result.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -107,6 +120,9 @@ pub struct FetchResult {
     /// `sha256:<hex>` of the UTF-8 `text` field (before any truncation).
     pub content_hash: Option<String>,
     pub adapter: AdapterKind,
+    /// Whether this is what a visitor sees or what the user's login sees.
+    #[serde(default)]
+    pub viewed_as: ViewedAs,
     pub title: Option<String>,
     pub text: String,
     pub markdown: String,
@@ -139,6 +155,7 @@ impl FetchResult {
             http_status: None,
             content_hash: None,
             adapter,
+            viewed_as: ViewedAs::Visitor,
             title: None,
             text: String::new(),
             markdown: String::new(),

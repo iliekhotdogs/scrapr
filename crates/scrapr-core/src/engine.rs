@@ -5,6 +5,7 @@ use crate::browser::{BrowserError, BrowserSession, BrowserSettings, PageRequest}
 use crate::cache::Cache;
 use crate::config::{Config, Paths, find_chrome};
 use crate::cookies::{ImportedCookie, build_jar, load_cookie_file};
+use crate::detect::viewed_as;
 use crate::error::Result;
 use crate::extract::{ExtractOptions, SelectorSpec};
 use crate::guard::SsrfGuard;
@@ -12,7 +13,7 @@ use crate::http::{HttpClient, HttpError, HttpSettings, RequestOptions};
 use crate::page::{Analysis, PageBody, PageInput, analyze_page};
 use crate::profile;
 use crate::rate::RateLimiter;
-use crate::result::{AdapterKind, FetchResult, Method, Status, now_unix, sha256_hex};
+use crate::result::{AdapterKind, FetchResult, Method, Status, ViewedAs, now_unix, sha256_hex};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::HashMap;
@@ -388,7 +389,7 @@ impl Scrapr {
 
     fn cache_key(&self, target: &Url, opts: &FetchOptions) -> String {
         let material = json!({
-            "v": 1,
+            "v": 2,
             "url": target.as_str(),
             "mode": opts.mode.as_str(),
             "selectors": opts.selectors,
@@ -400,6 +401,7 @@ impl Scrapr {
             "limit": opts.limit,
             "languages": opts.languages,
             "comments": opts.comments,
+            "login": self.reads_with_login(target.host_str().unwrap_or("")),
         });
         sha256_hex(material.to_string().as_bytes())
     }
@@ -550,6 +552,21 @@ impl Scrapr {
         self.profile_cookies.lock().await.clear();
     }
 
+    /// Should pages on `host` be read with the saved login from the start?
+    ///
+    /// Only on sites the user logged in to, and of those only the ones that
+    /// show visitors a cut-down page without saying so.
+    fn reads_with_login(&self, host: &str) -> bool {
+        self.has_saved_session(host)
+            && (crate::login::is_member_site(host)
+                || self
+                    .config
+                    .browser
+                    .login_first
+                    .iter()
+                    .any(|s| profile::site_key(s) == profile::site_key(host)))
+    }
+
     /// Why a static result should be retried in the browser, if it should.
     ///
     /// Only two things qualify: a page that needs JavaScript, and a login
@@ -588,7 +605,35 @@ impl Scrapr {
             }
             Mode::Browser => self.fetch_browser(target, opts).await.result,
             Mode::Auto => {
-                let st = self.fetch_static(target, opts).await;
+                let mut login_note = None;
+                if self.reads_with_login(target.host_str().unwrap_or("")) {
+                    let mut br = self.fetch_browser(target, opts).await.result;
+                    // Only a refusal or a failure is worth a second try as
+                    // a visitor; the other answers would not change.
+                    if !matches!(br.status, Status::Blocked | Status::Error | Status::Timeout) {
+                        if br.is_ok() && br.viewed_as == ViewedAs::Visitor {
+                            br.warn(
+                                "saved_login_unused: a login is saved for this site, but the page \
+                                 was served as to a visitor; check it with `scrapr check-login`",
+                            );
+                        }
+                        return br;
+                    }
+                    login_note = Some(format!(
+                        "saved_login_failed: {}: {}; this is what a visitor gets",
+                        br.status.as_str(),
+                        br.error.as_deref().unwrap_or("no details")
+                    ));
+                }
+                let mut st = self.fetch_static(target, opts).await;
+                if let Some(note) = login_note {
+                    // The browser was just tried: do not go there again.
+                    if let Some(reason) = st.js_shell {
+                        st.result.warn(format!("js_shell_suspected: {reason}"));
+                    }
+                    st.result.warn(note);
+                    return st.result;
+                }
                 let Some(why) = self.browser_reason(target, &st) else {
                     return st.result;
                 };
@@ -646,14 +691,14 @@ impl Scrapr {
             ..PageRequest::default()
         };
         let mut attempt = 0;
-        let page = loop {
+        let (page, session) = loop {
             attempt += 1;
             let session = match self.browser_for(&host).await {
                 Ok(s) => s,
                 Err(e) => return fail(Status::Error, e.to_string()),
             };
             match session.fetch_page(target, &request).await {
-                Ok(page) => break page,
+                Ok(page) => break (page, session),
                 Err(BrowserError::Timeout) => {
                     return fail(Status::Timeout, BrowserError::Timeout.to_string());
                 }
@@ -662,7 +707,35 @@ impl Scrapr {
                 Err(e) => return fail(Status::Error, e.to_string()),
             }
         };
-        self.analyze_rendered(target, page, opts).await
+        let mut analysis = self.analyze_rendered(target, page, opts).await;
+        if self.sends_login(&host) {
+            let cookie = self.session_cookie_alive(&session, &host).await;
+            self.note_viewer(&mut analysis, cookie);
+        }
+        analysis
+    }
+
+    /// Does a browser fetch from `host` carry a login of the user's?
+    fn sends_login(&self, host: &str) -> bool {
+        self.has_saved_session(host) || self.has_file_cookies(host)
+    }
+
+    /// Does the cookie file hold cookies for the site of `host`?
+    fn has_file_cookies(&self, host: &str) -> bool {
+        let site = profile::site_key(host);
+        self.cookies
+            .iter()
+            .any(|c| profile::site_key(&c.domain) == site)
+    }
+
+    /// Record who a page that was asked for with a login was served to.
+    fn note_viewer(&self, analysis: &mut Analysis, session_cookie: Option<bool>) {
+        analysis.result.viewed_as = match analysis.result.status {
+            Status::Ok | Status::NotFound => viewed_as(analysis.facts.as_ref(), session_cookie),
+            // The site asked for a login: it did not take the one it got.
+            Status::LoginRequired => ViewedAs::Visitor,
+            _ => ViewedAs::Unknown,
+        };
     }
 
     /// Render `target` in a specific browser session and analyze it.
@@ -784,6 +857,9 @@ impl Scrapr {
         let mut analysis = self
             .analyze(input, self.extract_options(opts), opts.include_html)
             .await;
+        if self.has_file_cookies(target.host_str().unwrap_or("")) {
+            self.note_viewer(&mut analysis, None);
+        }
         if attempts > 1 {
             analysis
                 .result

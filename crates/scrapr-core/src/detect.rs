@@ -3,7 +3,7 @@
 //!
 //! These only *detect*. Nothing here tries to get around a wall.
 
-use crate::result::Status;
+use crate::result::{Status, ViewedAs};
 use url::Url;
 
 /// Facts about a fetched HTML page, gathered once during extraction.
@@ -22,6 +22,57 @@ pub struct PageFacts {
     pub empty_spa_root: bool,
     pub block_markers: Vec<BlockMarker>,
     pub login_markers: Vec<&'static str>,
+    /// A sign that data arrives after the page itself, with what it is.
+    pub loads_later: Option<&'static str>,
+    /// A link or button that says "Log in", as sites show to visitors.
+    pub offers_login: bool,
+    /// A link or button that says "Log out", as sites show to members.
+    pub offers_logout: bool,
+}
+
+/// Does the label of a link or button offer to log in?
+pub fn is_login_label(label: &str) -> bool {
+    matches!(
+        label.trim().to_lowercase().as_str(),
+        "log in"
+            | "login"
+            | "sign in"
+            | "signin"
+            | "log in / sign up"
+            | "sign in / sign up"
+            | "log in or sign up"
+            | "sign in or sign up"
+            | "log in/sign up"
+            | "sign up / log in"
+    )
+}
+
+/// Does the label of a link or button offer to log out?
+pub fn is_logout_label(label: &str) -> bool {
+    matches!(
+        label.trim().to_lowercase().as_str(),
+        "log out" | "logout" | "sign out" | "signout"
+    )
+}
+
+/// Was a page that was asked for *with* a login served to that login?
+///
+/// `session_cookie` says whether the site's session cookie was still there
+/// after the page loaded, for sites whose cookie is known by name (a site
+/// that rejects a session usually deletes it).
+pub fn viewed_as(facts: Option<&PageFacts>, session_cookie: Option<bool>) -> ViewedAs {
+    let offers = |f: fn(&PageFacts) -> bool| facts.is_some_and(f);
+    if offers(|f| f.offers_logout) {
+        ViewedAs::LoggedIn
+    } else if offers(|f| f.offers_login || f.has_password_input) {
+        ViewedAs::Visitor
+    } else {
+        match session_cookie {
+            Some(true) => ViewedAs::LoggedIn,
+            Some(false) => ViewedAs::Visitor,
+            None => ViewedAs::Unknown,
+        }
+    }
 }
 
 /// A sign that the page is a bot-defense or block page.
@@ -97,6 +148,9 @@ pub fn scan_block_markers(html: &str, text: &str, title: &str) -> Vec<BlockMarke
         || html.contains("arkoselabs")
     {
         add("captcha", false);
+    }
+    if text.contains("click the button below to continue shopping") {
+        add("amazon_interstitial", false);
     }
     if text.contains("access denied")
         || text.contains("are you a robot")
@@ -236,6 +290,8 @@ pub fn detect_block(status: Option<u16>, facts: Option<&PageFacts>) -> Option<St
     let suffix = |name: Option<&str>| name.map(|n| format!(" ({n})")).unwrap_or_default();
     match status {
         Some(429) => return Some("rate limited (HTTP 429)".into()),
+        // LinkedIn's own code for "no automated visitors".
+        Some(999) => return Some("HTTP 999 (the site refuses automated requests)".into()),
         Some(403) => return Some(format!("HTTP 403 forbidden{}", suffix(strong.or(weak)))),
         Some(451) => return Some("HTTP 451 (unavailable for legal reasons)".into()),
         _ => {}
@@ -271,6 +327,11 @@ pub fn detect_js_shell(facts: &PageFacts) -> Option<String> {
     {
         return Some("tiny text-to-markup ratio".into());
     }
+    // A page can have a fair amount of text of its own and still be missing
+    // the part it is about.
+    if let Some(sign) = facts.loads_later {
+        return Some(format!("its data seems to load later: {sign}"));
+    }
     None
 }
 
@@ -279,7 +340,7 @@ pub fn status_for_http(code: u16) -> Status {
     match code {
         200..=299 => Status::Ok,
         401 => Status::LoginRequired,
-        403 | 429 | 451 => Status::Blocked,
+        403 | 429 | 451 | 999 => Status::Blocked,
         404 | 410 => Status::NotFound,
         _ => Status::Error,
     }
@@ -299,6 +360,46 @@ mod tests {
             html_len: text_len * 3,
             ..PageFacts::default()
         }
+    }
+
+    #[test]
+    fn refusals_in_disguise_are_blocks() {
+        assert!(detect_block(Some(999), None).is_some());
+        assert_eq!(status_for_http(999), Status::Blocked);
+        let words = "Amazon.com Click the button below to continue shopping";
+        let page = PageFacts {
+            block_markers: scan_block_markers("", words, "Amazon.com"),
+            ..facts(words.len())
+        };
+        assert!(detect_block(Some(200), Some(&page)).is_some());
+    }
+
+    #[test]
+    fn who_a_page_was_served_to_takes_evidence() {
+        let page = |offers_login, offers_logout| PageFacts {
+            offers_login,
+            offers_logout,
+            ..facts(5000)
+        };
+        let plain = page(false, false);
+        // What the page shows counts for more than the cookie.
+        assert_eq!(
+            viewed_as(Some(&page(false, true)), Some(false)),
+            ViewedAs::LoggedIn
+        );
+        assert_eq!(
+            viewed_as(Some(&page(true, false)), Some(true)),
+            ViewedAs::Visitor
+        );
+        assert_eq!(viewed_as(Some(&plain), Some(true)), ViewedAs::LoggedIn);
+        assert_eq!(viewed_as(Some(&plain), Some(false)), ViewedAs::Visitor);
+        // No evidence either way is said, not guessed.
+        assert_eq!(viewed_as(Some(&plain), None), ViewedAs::Unknown);
+        assert_eq!(viewed_as(None, None), ViewedAs::Unknown);
+
+        assert!(is_login_label(" Log in "));
+        assert!(!is_login_label("How to log in"));
+        assert!(is_logout_label("Sign Out"));
     }
 
     #[test]

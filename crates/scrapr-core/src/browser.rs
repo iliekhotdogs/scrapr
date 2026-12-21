@@ -719,7 +719,12 @@ impl BrowserSession {
             // A download or an empty response: there is no page to read.
             let doc = main_document(&lock_state(state));
             return match doc {
-                Some(d) if matches!(content_kind(Some(&d.mime), b""), ContentKind::Binary(_)) => {
+                Some(d)
+                    if matches!(
+                        content_kind(Some(&d.mime), b""),
+                        ContentKind::Binary(_) | ContentKind::Pdf
+                    ) =>
+                {
                     Ok(RenderedPage {
                         final_url: Url::parse(&d.url).unwrap_or_else(|_| url.clone()),
                         http_status: Some(d.status).filter(|s| *s > 0),
@@ -804,6 +809,7 @@ impl BrowserSession {
         };
         match kind {
             ContentKind::Binary(m) => page_out.unsupported = Some(m),
+            ContentKind::Pdf => page_out.unsupported = page_out.mime.clone(),
             ContentKind::Html => {
                 let html = page.content().await.map_err(other)?;
                 let (html, truncated) = truncate_at_char_boundary(html, cap);
@@ -876,9 +882,19 @@ impl BrowserSession {
     /// Wait until the page stops changing: the document is complete, no
     /// script or data request is in flight, and the amount of text and the
     /// number of elements held still for a moment. Bounded by `settle`.
+    ///
+    /// A page that holds still while it shows a loading indicator, or next
+    /// to no text, is probably waiting on a timer: it gets all of `settle`.
     async fn settle(&self, page: &Page, state: &Arc<Mutex<NavState>>) {
-        const PROBE: &str = "(() => { const b = document.body; return [document.readyState, \
-                             b ? b.innerText.length : 0, document.getElementsByTagName('*').length]; })()";
+        const PROBE: &str = r#"(() => {
+            const b = document.body, text = b ? b.innerText.length : 0;
+            const shown = e => e.getClientRects().length > 0 && getComputedStyle(e).visibility !== 'hidden';
+            const busy = [...document.querySelectorAll('[aria-busy="true"], [role="progressbar"], ' +
+                '[class*="spinner" i], [class*="loading" i], [class*="loader" i], img[src*="loader" i]')]
+                .slice(0, 50).some(shown);
+            const waiting = document.scripts.length > 0 && (busy || text < 300);
+            return [document.readyState, text, document.getElementsByTagName('*').length, waiting];
+        })()"#;
         let deadline = Instant::now() + self.settings.settle;
         let mut last: Option<(u64, u64)> = None;
         let mut stable = 0u32;
@@ -888,12 +904,12 @@ impl BrowserSession {
                 .evaluate(PROBE)
                 .await
                 .ok()
-                .and_then(|v| v.into_value::<(String, u64, u64)>().ok());
+                .and_then(|v| v.into_value::<(String, u64, u64, bool)>().ok());
             let inflight = lock_state(state).inflight.len();
             match probe {
-                Some((ready, text, nodes)) => {
+                Some((ready, text, nodes, waiting)) => {
                     let now = (text, nodes);
-                    if ready == "complete" && inflight == 0 && last == Some(now) {
+                    if ready == "complete" && inflight == 0 && !waiting && last == Some(now) {
                         stable += 1;
                     } else {
                         stable = 0;

@@ -24,7 +24,7 @@ use crate::browser::{BrowserError, PageRequest};
 use crate::engine::{FetchOptions, Mode, Scrapr, apply_http_error};
 use crate::http::{HttpError, RequestOptions};
 use crate::profile;
-use crate::result::{AdapterKind, FetchResult, Method, Status, now_unix};
+use crate::result::{AdapterKind, FetchResult, Method, Status, ViewedAs, now_unix};
 use std::time::Duration;
 use url::Url;
 
@@ -400,6 +400,9 @@ impl Scrapr {
             }
             x::render(&parsed).apply(&mut result);
             result.status = Status::Ok;
+            if session_kind != Session::None && !parsed.logged_out {
+                result.viewed_as = ViewedAs::LoggedIn;
+            }
             if parsed.logged_out && session_kind != Session::None {
                 result.warn(
                     "x_session_unused: there is an x.com session, but the page was served as \
@@ -433,6 +436,9 @@ impl Scrapr {
         // changed its markup, and the words are still worth having.
         let mut generic = self.analyze_rendered(target, page, opts).await.result;
         generic.adapter = AdapterKind::X;
+        if session_kind != Session::None && generic.status != Status::LoginRequired {
+            generic.viewed_as = ViewedAs::Unknown;
+        }
         if generic.is_ok() {
             generic.warn(
                 "x_unparsed: the page did not match a post layout scrapr knows, so it was read \

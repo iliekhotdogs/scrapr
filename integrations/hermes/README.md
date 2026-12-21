@@ -36,7 +36,7 @@ SOUL.md:
 
 With this backend, every `web_extract` call (from the model, skills or cron
 jobs) goes through scrapr, so it gets scrapr's adapters and your saved logins.
-URLs scrapr cannot read (PDFs, blocked pages, errors) go on to Tavily, if
+URLs scrapr cannot read (blocked pages, scanned PDFs, errors) go on to Tavily, if
 Tavily is set up. `not_found` and `login_required` are returned as they are.
 Search is not provided: `web_search` stays on `web.search_backend`.
 

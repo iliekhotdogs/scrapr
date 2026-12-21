@@ -604,24 +604,98 @@ async fn json_bodies_come_back_structured() {
 #[tokio::test]
 async fn binary_content_is_refused_honestly() {
     let server = MockServer::start().await;
-    Mock::given(path("/doc.pdf"))
-        .respond_with(
-            ResponseTemplate::new(200)
-                .set_body_raw(b"%PDF-1.7\n\x00\x01\x02".to_vec(), "application/pdf"),
-        )
-        .mount(&server)
-        .await;
-    let (engine, _home) = engine().await;
-    let r = engine
-        .fetch(&format!("{}/doc.pdf", server.uri()), &no_cache())
-        .await;
-    assert_eq!(r.status, Status::Error);
-    assert!(
-        r.error.as_deref().unwrap().contains("application/pdf"),
-        "{:?}",
-        r.error
+    for (address, mime, reason) in [
+        ("/a.zip", "application/zip", "application/zip"),
+        (
+            "/broken.pdf",
+            "application/pdf",
+            "the PDF could not be read",
+        ),
+    ] {
+        Mock::given(path(address))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_raw(b"%PDF-1.7\n\x00\x01\x02".to_vec(), mime),
+            )
+            .mount(&server)
+            .await;
+        let (engine, _home) = engine().await;
+        let r = engine
+            .fetch(&format!("{}{address}", server.uri()), &no_cache())
+            .await;
+        assert_eq!(r.status, Status::Error);
+        let error = r.error.as_deref().unwrap();
+        assert!(error.contains(reason), "{error}");
+        assert_eq!(r.text, "");
+    }
+}
+
+/// A PDF with one line of text on each page.
+fn pdf(lines: &[&str]) -> Vec<u8> {
+    let kids: Vec<String> = (0..lines.len())
+        .map(|i| format!("{} 0 R", 4 + 2 * i))
+        .collect();
+    let mut objects = vec![
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        format!(
+            "<< /Type /Pages /Kids [{}] /Count {} >>",
+            kids.join(" "),
+            lines.len()
+        ),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_string(),
+    ];
+    for (i, line) in lines.iter().enumerate() {
+        objects.push(format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents {} 0 R \
+             /Resources << /Font << /F1 3 0 R >> >> >>",
+            5 + 2 * i
+        ));
+        let stream = format!("BT /F1 24 Tf 72 700 Td ({line}) Tj ET");
+        objects.push(format!(
+            "<< /Length {} >>\nstream\n{stream}\nendstream",
+            stream.len()
+        ));
+    }
+    let mut out = "%PDF-1.4\n".to_string();
+    let mut offsets = Vec::new();
+    for (i, body) in objects.iter().enumerate() {
+        offsets.push(out.len());
+        out += &format!("{} 0 obj\n{body}\nendobj\n", i + 1);
+    }
+    let xref = out.len();
+    out += &format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1);
+    for at in offsets {
+        out += &format!("{at:010} 00000 n \n");
+    }
+    out += &format!(
+        "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n",
+        objects.len() + 1
     );
-    assert_eq!(r.text, "");
+    out.into_bytes()
+}
+
+#[tokio::test]
+async fn a_pdf_is_read_page_by_page() {
+    let server = MockServer::start().await;
+    // The second one is labelled as an anonymous download, as many are.
+    for (address, mime) in [
+        ("/a.pdf", "application/pdf"),
+        ("/b", "application/octet-stream"),
+    ] {
+        Mock::given(path(address))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_raw(pdf(&["First page words", "Second page words"]), mime),
+            )
+            .mount(&server)
+            .await;
+        let (engine, _home) = engine().await;
+        let r = engine
+            .fetch(&format!("{}{address}", server.uri()), &no_cache())
+            .await;
+        assert_eq!(r.status, Status::Ok, "{address}: {:?}", r.error);
+        assert_eq!(r.data["pages"], 2);
+        assert_eq!(r.text, "First page words\n\nSecond page words");
+    }
 }
 
 #[tokio::test]

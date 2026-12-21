@@ -2,7 +2,7 @@
 
 Each URL is read with ``scrapr fetch <url>`` (JSON out). scrapr uses its own saved
 logins (Reddit), its adapters (Reddit, YouTube, X) and headless Chrome for JS pages.
-A URL scrapr does not return ``ok`` for (PDFs, blocked pages, errors) is handed to
+A URL scrapr does not return ``ok`` for (blocked pages, scanned PDFs, errors) is handed to
 Tavily, so nothing that worked before stops working. ``not_found`` and
 ``login_required`` are reported as they are, without a second request.
 
@@ -68,6 +68,7 @@ def _as_document(url: str, r: dict[str, Any]) -> dict[str, Any]:
         "fetched_by": "scrapr",
         "method": r.get("method"),
         "adapter": r.get("adapter"),
+        "viewed_as": r.get("viewed_as"),
         "fetched_at": r.get("fetched_at"),
         "warnings": r.get("warnings") or [],
     })

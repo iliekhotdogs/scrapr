@@ -27,8 +27,11 @@ Long pages come back in chunks: when the result has `paging`, call again with
   CAPTCHAs; say so, or try another source.
 - `not_found`, `timeout`, `error`: report it with the reason scrapr gave.
 
-scrapr does not search the web, and it does not read PDFs. Use a search tool
-for searching.
+`viewed_as` says whose view a page is: `visitor` or `logged_in` (the user's
+saved login), or `unknown`. A visitor's page on a site with logins may be cut
+down.
+
+PDFs work with `fetch`. scrapr does not search the web: use a search tool.
 
 ## Safety
 

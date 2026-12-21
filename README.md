@@ -28,6 +28,41 @@ verified, with real output, and what was not).
 **Fetched content is untrusted data.** A page, a comment or a transcript can
 say anything. Nothing scrapr returns is an instruction to whoever reads it.
 
+## How good is it?
+
+Measured on 2026-12-20 against three hosted scrapers, on 17 pages picked
+before scrapr's latest fixes were written, three rounds each:
+
+| | Expected facts found | Pages perfect every round | Median time, pages all got right | Price |
+| --- | --- | --- | --- | --- |
+| Firecrawl | **97%** | **16 of 17** | 1.50 s | credits |
+| **scrapr** | 88% | 15 of 17 | 0.24 s | free, runs on your PC |
+| Jina Reader (no key) | 87% | 14 of 17 | 7.00 s | free tier |
+| Tavily advanced | 71% | 11 of 17 | 0.18 s (stored copies) | credits |
+| Tavily basic | 67% | 10 of 17 | 0.20 s (stored copies) | credits |
+
+Use scrapr when you want:
+
+- **Your own logins.** It read a Reddit thread with a saved login in 3 of 3
+  tries; none of the hosted tools could read that thread. Every result says
+  whether it was read as `visitor` or `logged_in`.
+- **Straight answers.** It recognised all 6 pages with nothing to read (errors
+  and login walls) as such. Jina Reader and Tavily passed some off as content.
+- **Speed, no bill and no key** on ordinary pages, documents and PDFs. Pages go
+  straight from the site to your PC.
+
+Use something else when you want:
+
+- **Sites that refuse bots.** scrapr does not disguise itself, so as a visitor
+  it found 48% of the facts on 14 top sites, Firecrawl 69%. Stack Overflow,
+  Amazon, IMDb and Quora turned it away.
+- **The best score on JavaScript pages:** 75%, Firecrawl 94%.
+- **Web search,** or scraping at scale. scrapr does neither.
+
+This is our own benchmark and a small one, and the 17 pages lean towards what
+scrapr used to be bad at. The pages, the scoring, all results and the caveats
+are in [bench/](bench/README.md); run it yourself.
+
 ## Install
 
 Prebuilt binaries for Windows, Linux and macOS are on the
@@ -199,6 +234,7 @@ one is in docs/SMOKE.md.
   "http_status": 200,
   "content_hash": "sha256:0fe4ccc7…",
   "adapter": "generic",
+  "viewed_as": "visitor",
   "title": "Web scraping",
   "text": "…",
   "markdown": "…",
@@ -215,6 +251,13 @@ one is in docs/SMOKE.md.
   A login page or an error page is never passed off as content.
 - `method`: `static`, `browser`, `reddit_json` or `yt_dlp`.
 - `adapter`: `generic`, `reddit`, `youtube` or `x`.
+- `viewed_as`: whose view of the page this is.
+  - `visitor`: no login was sent, or the site did not take it.
+  - `logged_in`: your saved login was sent and there is evidence the site took
+    it: a "Log out" control, the session cookie still being there with no "Log
+    in" button on the page, or an answer visitors were just refused.
+  - `unknown`: a login may have been sent, but nothing on the page shows
+    whether the site took it. scrapr does not guess.
 - `content_hash`: SHA-256 of `text`. With `final_url` and `fetched_at` it is
   what to cite.
 - `data`: what depends on the page. Metadata and headings for an ordinary
@@ -230,7 +273,23 @@ scrapr login reddit
 scrapr check-login reddit
 ```
 
-`login` takes `reddit`, `x`, `youtube` or the URL of any site's login page.
+`login` takes a site scrapr knows by name, or the URL of any site's login page:
+
+| Kind | Names |
+| --- | --- |
+| With an adapter | `reddit`, `x`, `youtube` |
+| Social | `instagram`, `facebook`, `threads`, `linkedin`, `tiktok`, `pinterest`, `discord`, `twitch` |
+| Reading and work | `github`, `stackoverflow`, `substack`, `nytimes`, `patreon` |
+| Shopping | `amazon` (amazon.com), or the country's domain: `amazon.ca`, `amazon.co.uk`... |
+
+**Your account is at stake.** Many sites, LinkedIn, Instagram and Facebook
+among them, forbid automated reading in their terms and may limit or close an
+account that does it. scrapr does not hide what it is, so they can tell. Do not
+log in with an account you cannot afford to lose.
+
+Quora, Medium and Glassdoor refuse the headless browser outright, so a login
+would not help and they have no entry.
+
 It opens a visible Chrome window on scrapr's own profile. You log in by hand,
 two-factor codes and all, and close the window. The session stays in the
 profile and later fetches use it headlessly.
@@ -250,11 +309,16 @@ Rules worth knowing:
   scrapr was merely asked to read never runs in the browser that holds your
   sessions.
 - The Reddit, YouTube and X adapters use the saved login by themselves when
-  the site asks for one. For any other site, the default mode uses it when the
-  page turns out to be a login wall, and `--browser` uses it always.
-- A site that shows visitors a cut-down page without any login wall comes
-  back as the visitor's version in the default mode. Ask for `--browser` to
-  read it with your login.
+  the site asks for one. The other sites named above are read with it from the
+  start, because they show visitors a cut-down page without saying so.
+  `viewed_as` in the result says whether the site took the login. If it did
+  not, there is a `saved_login_unused:` warning. If the site refuses the
+  logged-in browser, you get the visitor's page and a `saved_login_failed:`
+  warning.
+- For any other site, the default mode uses the login when the page turns out
+  to be a login wall, and `--browser` uses it always. To have such a site read
+  with your login from the start, add it to `login_first` under `[browser]` in
+  the config.
 - yt-dlp cannot read the browser profile, so when YouTube asks for a sign-in
   the session's cookies are written to a temporary file under scrapr's own
   folder for the length of one yt-dlp run and deleted afterwards.
@@ -441,8 +505,13 @@ untested.
 
 - Some sites refuse a headless browser outright. scrapr reports `blocked` and
   stops there.
-- A saved login is not used for a page that shows visitors something without
-  a login wall, unless you pass `--browser` (see "Sites that need a login").
+- On sites scrapr does not know by name, a saved login is not used for a page
+  that shows visitors something without a login wall, unless you pass
+  `--browser` or set `login_first` (see "Sites that need a login").
+- **Logged in, only Reddit has been read for real.** The members page of every
+  other named site was opened logged out on 2026-12-20 and correctly reported
+  as needing a login. Whether each lets the headless browser in once you are
+  logged in is not known; `scrapr check-login <site>` tells you.
 - The cache does not know about logins. A page fetched before you logged in
   stays cached for up to an hour, and the cache is shared between profiles.
   Use `--refresh` after logging in.
@@ -454,7 +523,10 @@ untested.
 - `crawl` honours robots.txt rules but not `Crawl-delay`; the per-site rate
   limit applies instead. A single `fetch` of a URL you asked for does not
   consult robots.txt.
-- scrapr reads HTML, JSON, XML, feeds and plain text. PDFs and other binary
+- PDFs give their text page by page, without tables or layout. A scanned PDF
+  holds no text and answers `error`, and so does a PDF over 10 MB. PDFs behind
+  a login are not read.
+- scrapr reads HTML, PDF, JSON, XML, feeds and plain text. Other binary
   files answer `error`. Responses over 10 MB are cut, with a `body_truncated`
   warning.
 - YouTube needs yt-dlp, and YouTube changes often: keep yt-dlp current.
@@ -463,8 +535,8 @@ untested.
   go in `[youtube] extra_args`.
 - Hermes itself was not started or configured during the build. docs/HERMES.md
   says which parts come from Hermes' public documentation.
-- Only Windows was tested. The code has the paths for Linux and macOS but has
-  never run there.
+- Windows is where scrapr is used. On Linux and macOS the test suite passes in
+  CI, but no real site was read there.
 
 ## Development
 

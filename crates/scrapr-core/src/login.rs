@@ -10,7 +10,7 @@
 //! scrapr has no way to observe what is typed into it.
 
 use crate::adapters::has_reddit_session;
-use crate::browser::{BrowserError, PageRequest};
+use crate::browser::{BrowserError, BrowserSession, PageRequest};
 use crate::config::find_chrome;
 use crate::engine::{FetchOptions, Scrapr, parse_target_url};
 use crate::error::{Result, ScraprError};
@@ -61,6 +61,182 @@ enum Probe {
     CookiesOnly,
     /// Load a page and see whether it shows a login wall.
     Page(Url),
+    /// Load a page only members can open. Unlike `Page`, being sent
+    /// anywhere else counts as logged out: some sites (TikTok, Pinterest)
+    /// quietly show visitors their home page instead of a login form.
+    Members(Url),
+}
+
+/// Sites scrapr knows by name, next to the ones with an adapter: name,
+/// login page, a page only members can open, the sites the login covers,
+/// and session cookie names where they are well known.
+///
+/// Every members page here was opened logged out in headless Chrome on
+/// 2026-12-20 and gave a clear answer. Sites that refuse headless Chrome
+/// outright (Quora, Medium, Glassdoor) are left out on purpose: a saved
+/// login would not help there.
+type MemberSite = (
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static [&'static str],
+    &'static [&'static str],
+);
+const MEMBER_SITES: &[MemberSite] = &[
+    (
+        "instagram",
+        "https://www.instagram.com/accounts/login/",
+        "https://www.instagram.com/accounts/edit/",
+        &["instagram.com"],
+        &["sessionid"],
+    ),
+    (
+        "facebook",
+        "https://www.facebook.com/login/",
+        "https://www.facebook.com/settings",
+        &["facebook.com"],
+        &["c_user"],
+    ),
+    (
+        "threads",
+        "https://www.threads.com/login",
+        "https://www.threads.com/settings/account",
+        &["threads.com", "threads.net"],
+        &["sessionid"],
+    ),
+    (
+        "linkedin",
+        "https://www.linkedin.com/login",
+        "https://www.linkedin.com/feed/",
+        &["linkedin.com"],
+        &["li_at"],
+    ),
+    (
+        "tiktok",
+        "https://www.tiktok.com/login",
+        "https://www.tiktok.com/setting",
+        &["tiktok.com"],
+        &["sessionid"],
+    ),
+    (
+        "pinterest",
+        "https://www.pinterest.com/login/",
+        "https://www.pinterest.com/settings/",
+        &["pinterest.com"],
+        &[],
+    ),
+    (
+        "github",
+        "https://github.com/login",
+        "https://github.com/settings/profile",
+        &["github.com"],
+        &["user_session"],
+    ),
+    (
+        "stackoverflow",
+        "https://stackoverflow.com/users/login",
+        "https://stackoverflow.com/users/preferences/current",
+        &["stackoverflow.com"],
+        &[],
+    ),
+    (
+        "substack",
+        "https://substack.com/sign-in",
+        "https://substack.com/settings",
+        &["substack.com"],
+        &[],
+    ),
+    (
+        "nytimes",
+        "https://myaccount.nytimes.com/auth/login",
+        "https://myaccount.nytimes.com/seg/",
+        &["nytimes.com"],
+        &[],
+    ),
+    (
+        "discord",
+        "https://discord.com/login",
+        "https://discord.com/channels/@me",
+        &["discord.com"],
+        &[],
+    ),
+    (
+        "twitch",
+        "https://www.twitch.tv/login",
+        "https://www.twitch.tv/settings/profile",
+        &["twitch.tv"],
+        &[],
+    ),
+    (
+        "patreon",
+        "https://www.patreon.com/login",
+        "https://www.patreon.com/settings",
+        &["patreon.com"],
+        &[],
+    ),
+];
+
+/// The names `scrapr login` accepts, in the order they are documented.
+pub fn known_site_names() -> Vec<&'static str> {
+    let mut names = vec!["reddit", "x", "youtube", "amazon"];
+    names.extend(MEMBER_SITES.iter().map(|s| s.0));
+    names
+}
+
+/// Amazon keeps one login per country, so `amazon.ca` is not `amazon`.
+fn amazon_site(host: &str) -> Option<Site> {
+    let domain = if host == "amazon" { "amazon.com" } else { host };
+    let domain = domain.strip_prefix("www.").unwrap_or(domain);
+    let country = domain.strip_prefix("amazon.")?;
+    if !matches!(
+        country,
+        "com" | "ca" | "co.uk" | "de" | "fr" | "it" | "es" | "nl" | "com.au" | "in" | "co.jp"
+    ) {
+        return None;
+    }
+    // Amazon has no login address that works on its own: opening the
+    // orders page logged out leads to it.
+    let orders = format!("https://www.amazon.{country}/gp/css/order-history");
+    let probe = Probe::Members(Url::parse(&orders).ok()?);
+    let key = if country == "com" { "amazon" } else { domain };
+    Some(known(key, &orders, &[domain], &[], probe))
+}
+
+/// A site scrapr knows by name but has no adapter for.
+fn member_site(input: &str) -> Option<Site> {
+    if let Some(amazon) = amazon_site(input) {
+        return Some(amazon);
+    }
+    let bare = input.strip_prefix("www.").unwrap_or(input);
+    let &(key, login, members, domains, cookies) = MEMBER_SITES
+        .iter()
+        .find(|(key, _, _, domains, _)| *key == bare || domains.contains(&bare))?;
+    let probe = Probe::Members(Url::parse(members).expect("built-in URL is valid"));
+    Some(known(key, login, domains, cookies, probe))
+}
+
+/// Is `host` on a site whose visitors get so much less than its members
+/// that a saved login should be used from the start?
+pub(crate) fn is_member_site(host: &str) -> bool {
+    member_site(&profile::site_key(host)).is_some()
+}
+
+/// The session cookie names scrapr knows for the site `domain`.
+fn session_cookie_names(domain: &str) -> Vec<String> {
+    resolve_site(domain)
+        .map(|s| s.session_cookies)
+        .unwrap_or_default()
+}
+
+/// What opening a members-only page says about the session.
+fn members_verdict(asked: &Url, final_url: &Url, status: Status) -> LoginState {
+    let path = |u: &Url| u.path().trim_end_matches('/').to_ascii_lowercase();
+    match status {
+        Status::LoginRequired => LoginState::LoggedOut,
+        Status::Ok if path(final_url).starts_with(&path(asked)) => LoginState::LoggedIn,
+        Status::Ok => LoginState::LoggedOut,
+        _ => LoginState::Unknown,
+    }
 }
 
 /// A site that can be logged in to.
@@ -86,7 +262,8 @@ fn known(key: &str, login_url: &str, domains: &[&str], cookies: &[&str], probe: 
     }
 }
 
-/// Turn `reddit`, `x`, `youtube`, a domain or a URL into a [`Site`].
+/// Turn a site's name (see [`known_site_names`]), a domain or a URL into a
+/// [`Site`].
 pub fn resolve_site(input: &str) -> Result<Site> {
     let trimmed = input.trim();
     let lowered = trimmed.to_ascii_lowercase();
@@ -119,6 +296,9 @@ pub fn resolve_site(input: &str) -> Result<Site> {
             Probe::CookiesOnly,
         )),
         None => {
+            if let Some(site) = member_site(&lowered) {
+                return Ok(site);
+            }
             let url = parse_target_url(trimmed)
                 .map_err(|e| ScraprError::InvalidUrl(trimmed.to_string(), e))?;
             let host = url.host_str().unwrap_or("").to_string();
@@ -357,6 +537,27 @@ impl Scrapr {
         Ok(dir)
     }
 
+    /// Is the site's session cookie in this browser? `None` when scrapr
+    /// does not know what that cookie is called.
+    pub(crate) async fn session_cookie_alive(
+        &self,
+        session: &BrowserSession,
+        host: &str,
+    ) -> Option<bool> {
+        let domain = profile::site_key(host);
+        let names = session_cookie_names(&domain);
+        if names.is_empty() {
+            return None;
+        }
+        let now = now_unix();
+        let cookies = session.cookie_summaries(&domain).await.ok()?;
+        Some(
+            cookies
+                .iter()
+                .any(|c| c.expires.is_none_or(|e| e > now) && names.contains(&c.name)),
+        )
+    }
+
     /// Is the saved profile logged in to `site`?
     pub async fn check_login(&self, site: &Site) -> LoginCheck {
         let name = self.config().browser.profile.clone();
@@ -507,6 +708,25 @@ impl Scrapr {
                     Err(e) => check.detail = format!("{e} ({cookie_note})"),
                 }
             }
+            Probe::Members(url) => {
+                let result = self
+                    .render(&session, url, &FetchOptions::default())
+                    .await
+                    .result;
+                let landed = Url::parse(&result.final_url).unwrap_or_else(|_| url.clone());
+                check.state = members_verdict(url, &landed, result.status);
+                check.detail = match check.state {
+                    LoginState::LoggedIn => format!("{url} opened"),
+                    LoginState::LoggedOut => {
+                        format!("{url} is for members only and led to {}", landed.path())
+                    }
+                    LoginState::Unknown => format!(
+                        "{url} could not be checked ({}: {})",
+                        result.status.as_str(),
+                        result.error.as_deref().unwrap_or("no details")
+                    ),
+                };
+            }
             Probe::Page(url) => {
                 let analysis = self.render(&session, url, &FetchOptions::default()).await;
                 match analysis.result.status {
@@ -587,6 +807,50 @@ mod tests {
 
         assert!(resolve_site("").is_err());
         assert!(resolve_site("ftp://example.com/").is_err());
+    }
+
+    #[test]
+    fn member_sites_resolve_by_name_or_domain() {
+        for name in known_site_names() {
+            assert_eq!(resolve_site(name).unwrap().key, name);
+        }
+        for input in ["linkedin", "LinkedIn.com", "www.linkedin.com"] {
+            let s = resolve_site(input).unwrap();
+            assert_eq!(s.key, "linkedin", "{input}");
+            assert_eq!(s.domains, ["linkedin.com"]);
+            assert_eq!(s.session_cookies, ["li_at"]);
+        }
+        let ca = resolve_site("amazon.ca").unwrap();
+        assert_eq!(
+            (ca.key.as_str(), &ca.domains[..]),
+            ("amazon.ca", &["amazon.ca".to_string()][..])
+        );
+        assert_eq!(ca.login_url.host_str(), Some("www.amazon.ca"));
+        assert_eq!(resolve_site("amazon").unwrap().domains, ["amazon.com"]);
+        // An address on a known site is still taken as given.
+        let url = "https://github.com/login?return_to=/x";
+        assert_eq!(resolve_site(url).unwrap().login_url.as_str(), url);
+
+        assert!(is_member_site("www.instagram.com"));
+        assert!(is_member_site("www.amazon.ca"));
+        assert!(!is_member_site("www.reddit.com"));
+        assert!(!is_member_site("amazon.example.com"));
+        assert!(!is_member_site("notgithub.com"));
+    }
+
+    #[test]
+    fn a_members_page_that_leads_elsewhere_is_not_a_login() {
+        let u = |s: &str| Url::parse(s).unwrap();
+        let asked = u("https://www.tiktok.com/setting");
+        let verdict = |to: &str, status| members_verdict(&asked, &u(to), status);
+        let same = "https://www.tiktok.com/setting?lang=en";
+        let home = "https://www.tiktok.com/foryou?lang=en";
+        assert_eq!(verdict(same, Status::Ok), LoginState::LoggedIn);
+        assert_eq!(verdict(home, Status::Ok), LoginState::LoggedOut);
+        assert_eq!(verdict(same, Status::LoginRequired), LoginState::LoggedOut);
+        // A refusal says nothing about the session.
+        assert_eq!(verdict(same, Status::Blocked), LoginState::Unknown);
+        assert_eq!(verdict(same, Status::Timeout), LoginState::Unknown);
     }
 
     #[test]

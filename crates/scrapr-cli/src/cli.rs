@@ -278,7 +278,10 @@ pub struct CrawlArgs {
 
 #[derive(Args, Debug, Clone, Default)]
 pub struct LoginArgs {
-    /// reddit, x, youtube, or the URL of any site's login page
+    /// A site scrapr knows by name (reddit, x, youtube, instagram, facebook,
+    /// threads, linkedin, tiktok, pinterest, github, stackoverflow, substack,
+    /// nytimes, discord, twitch, patreon, amazon or amazon.ca and so on), or
+    /// the URL of any site's login page
     pub site: String,
 
     /// Close the window after this many seconds (default: wait until you close it)
@@ -292,7 +295,7 @@ pub struct LoginArgs {
 
 #[derive(Args, Debug, Clone, Default)]
 pub struct CheckLoginArgs {
-    /// reddit, x, youtube, or the URL of a page that needs the login
+    /// A site name as in `scrapr login`, or the URL of a page that needs the login
     pub site: String,
 
     /// Print the result as JSON

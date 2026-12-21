@@ -32,6 +32,8 @@ const ABOUT: &str = "scrapr fetches web content for research and returns it as c
     says why. Cite with `final_url`, `fetched_at` and `content_hash` (the SHA-256 of the whole \
     plain text, whichever part or rendering was returned). Long content comes in parts: when \
     `paging` is present, call again with `start_char` set to its `next_start_char`.\n\n\
+    `viewed_as` says whose view of the page this is: `visitor`, `logged_in` (the user's saved \
+    login) or `unknown`. A `visitor` page on a site with logins may be cut down.\n\n\
     scrapr does not log in, solve CAPTCHAs or get around blocks. `login_required` means the \
     user has to log in once themselves, with `scrapr login <site>` in a terminal.";
 

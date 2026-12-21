@@ -416,6 +416,7 @@ mod tests {
             "http_status",
             "content_hash",
             "adapter",
+            "viewed_as",
             "title",
             "text",
             "markdown",

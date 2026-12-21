@@ -7,7 +7,7 @@
 mod common;
 
 use common::{article_html, browser_slot, test_config};
-use scrapr_core::{Config, FetchOptions, Method, Mode, Paths, Scrapr, Status, profile};
+use scrapr_core::{Config, FetchOptions, Method, Mode, Paths, Scrapr, Status, ViewedAs, profile};
 use std::time::Duration;
 use tempfile::TempDir;
 use wiremock::matchers::{header_regex, path};
@@ -236,6 +236,18 @@ async fn the_browser_waits_for_late_content() {
         .await;
     assert_eq!(r.status, Status::Ok, "{:?}", r.error);
     assert!(r.text.contains("TIMER-MARKER"), "{}", r.text);
+
+    // Without being told what to wait for, a page with next to no text gets
+    // the full waiting time.
+    let mut cfg = test_config();
+    cfg.browser.settle_ms = 4000;
+    engine.shutdown().await;
+    let engine = engine_at(&home, cfg).await;
+    let r = engine
+        .fetch(&format!("{}/timer", server.uri()), &opts(Mode::Auto))
+        .await;
+    assert_eq!(r.method, Method::Browser);
+    assert!(r.text.contains("TIMER-MARKER"), "{}", r.text);
     engine.shutdown().await;
 }
 
@@ -376,6 +388,100 @@ async fn a_saved_browser_profile_keeps_the_session_between_runs() {
     let engine = engine_at(&home, other).await;
     let r = engine.fetch(&private, &opts(Mode::Browser)).await;
     assert_eq!(r.status, Status::LoginRequired, "{:?}", r.error);
+    engine.shutdown().await;
+}
+
+/// A site that shows visitors a teaser, without any login wall.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_login_first_site_is_read_with_the_saved_login_from_the_start() {
+    let Some(_slot) = browser_slot().await else {
+        return;
+    };
+    let server = login_site().await;
+    Mock::given(path("/feed"))
+        .and(header_regex("cookie", r"(^|;\s*)session=valid(;|$)"))
+        .respond_with(html(article_html("Feed", "THE-WHOLE-FEED.")))
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    Mock::given(path("/feed"))
+        .respond_with(html(article_html("Feed", "ONLY-A-TEASER.")))
+        .mount(&server)
+        .await;
+    // This one turns the browser away once it is logged in.
+    Mock::given(path("/refused"))
+        .and(header_regex("cookie", r"(^|;\s*)session=valid(;|$)"))
+        .respond_with(ResponseTemplate::new(403))
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    Mock::given(path("/refused"))
+        .respond_with(html(article_html("Open", "WHAT-VISITORS-SEE.")))
+        .mount(&server)
+        .await;
+
+    let home = tempfile::tempdir().unwrap();
+    let paths = Paths::with_home(home.path());
+    let url = |p: &str| format!("{}{p}", server.uri());
+    let mut cfg = test_config();
+    cfg.browser.login_first = vec!["127.0.0.1".into()];
+
+    // Listed, but not logged in: nothing changes.
+    let engine = engine_at(&home, cfg.clone()).await;
+    let r = engine.fetch(&url("/feed"), &opts(Mode::Auto)).await;
+    assert_eq!(r.method, Method::Static);
+    assert!(r.text.contains("ONLY-A-TEASER."), "{}", r.text);
+    assert_eq!(r.viewed_as, ViewedAs::Visitor);
+    engine.shutdown().await;
+
+    std::fs::create_dir_all(paths.profile_dir("default").unwrap()).unwrap();
+    profile::add_sites(&paths.profile_sites("default").unwrap(), ["127.0.0.1"]).unwrap();
+    let engine = engine_at(&home, cfg).await;
+    engine
+        .fetch(&url("/session/start"), &opts(Mode::Browser))
+        .await;
+
+    let r = engine.fetch(&url("/feed"), &opts(Mode::Auto)).await;
+    assert_eq!(r.method, Method::Browser);
+    assert!(r.text.contains("THE-WHOLE-FEED."), "{}", r.text);
+    // The page itself shows nothing either way, and scrapr does not guess.
+    assert_eq!(r.viewed_as, ViewedAs::Unknown);
+
+    // A page that says so is believed.
+    for (address, control, expected) in [
+        ("/member", "<a href='/bye'>Log out</a>", ViewedAs::LoggedIn),
+        ("/teaser", "<button>Log in</button>", ViewedAs::Visitor),
+    ] {
+        let body =
+            article_html("Page", "Some words.").replace("</body>", &format!("{control}</body>"));
+        Mock::given(path(address))
+            .respond_with(html(body))
+            .mount(&server)
+            .await;
+        let r = engine.fetch(&url(address), &opts(Mode::Auto)).await;
+        assert_eq!(r.status, Status::Ok, "{address}: {:?}", r.error);
+        assert_eq!(r.viewed_as, expected, "{address}");
+        assert_eq!(
+            r.warnings
+                .iter()
+                .any(|w| w.starts_with("saved_login_unused:")),
+            expected == ViewedAs::Visitor,
+            "{address}: {:?}",
+            r.warnings
+        );
+    }
+
+    let r = engine.fetch(&url("/refused"), &opts(Mode::Auto)).await;
+    assert_eq!(r.status, Status::Ok, "{:?}", r.error);
+    assert!(r.text.contains("WHAT-VISITORS-SEE."), "{}", r.text);
+    assert_eq!(r.viewed_as, ViewedAs::Visitor);
+    assert!(
+        r.warnings
+            .iter()
+            .any(|w| w.starts_with("saved_login_failed: blocked")),
+        "{:?}",
+        r.warnings
+    );
     engine.shutdown().await;
 }
 

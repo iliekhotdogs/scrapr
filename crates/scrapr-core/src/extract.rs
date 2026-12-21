@@ -4,7 +4,9 @@
 //! Everything here is synchronous and returns owned data, because the HTML
 //! tree types are not `Send`.
 
-use crate::detect::{PageFacts, scan_block_markers, scan_login_markers};
+use crate::detect::{
+    PageFacts, is_login_label, is_logout_label, scan_block_markers, scan_login_markers,
+};
 use crate::error::{Result, ScraprError};
 use crate::result::Link;
 use dom_smoothie::dom_query::Document;
@@ -417,6 +419,45 @@ fn readable_article(html: &str, base: &Url) -> Option<Article> {
     })
 }
 
+/// Did reader mode lose a large table that the page is built around?
+fn lost_a_table(doc: &Html, article_text: &str) -> bool {
+    let article = collapse_ws(article_text);
+    doc.select(&sel("table")).any(|table| {
+        let rows: Vec<ElementRef<'_>> = table.select(&sel("tr")).collect();
+        if rows.len() < 8 || in_nested_table(&table) {
+            return false;
+        }
+        // Navigation boxes are tables too; data has several cells a row.
+        let cells = |r: &ElementRef<'_>| -> Vec<String> {
+            r.select(&sel("td, th")).map(|c| element_text(&c)).collect()
+        };
+        if element_text(&table).chars().count() * 5 < article.chars().count() {
+            return false;
+        }
+        let sample: Vec<String> = [rows.len() / 3, rows.len() / 2, rows.len() * 2 / 3]
+            .iter()
+            .map(|&i| cells(&rows[i]))
+            .filter(|c| c.len() >= 3)
+            .filter_map(|c| c.into_iter().max_by_key(|t| t.chars().count()))
+            .map(|t| collapse_ws(&t))
+            .filter(|t| t.chars().count() >= 4)
+            .collect();
+        sample.len() >= 2 && sample.iter().all(|t| !article.contains(t.as_str()))
+    })
+}
+
+/// Visible text and Markdown of the page's one `<main>` element.
+fn main_content(html: &str) -> Option<(String, String)> {
+    let doc = Document::from(html);
+    doc.select(HIDDEN_SELECTOR).remove();
+    let main = doc.select("main, [role=\"main\"]");
+    let [node] = main.nodes() else { return None };
+    Some((
+        clean_text(&node.formatted_text()),
+        clean_text(&node.md(None)),
+    ))
+}
+
 fn has_leading_h1(markdown: &str) -> bool {
     markdown
         .lines()
@@ -444,6 +485,53 @@ const JS_NOTICE_PHRASES: &[&str] = &[
 const SPA_ROOTS: &str = "#root, #app, #__next, #__nuxt, #svelte, #q-app, #react-root, \
      #main-app, #application, [data-reactroot], app-root, [ng-app], [ng-version]";
 
+/// Pages with more text than this are taken to be complete, unless a table
+/// on them has nothing but headings.
+const THIN_PAGE_CHARS: usize = 3000;
+
+/// Signs in the static HTML that a script fetches the content afterwards.
+fn loads_later(doc: &Html, script_count: usize, text_len: usize) -> Option<&'static str> {
+    if script_count == 0 {
+        return None;
+    }
+    let headings_only = |t: ElementRef<'_>| {
+        t.select(&sel("th")).count() >= 2 && t.select(&sel("td")).next().is_none()
+    };
+    if doc.select(&sel("table")).any(headings_only) {
+        return Some("a table has headings and no rows");
+    }
+    if text_len >= THIN_PAGE_CHARS {
+        return None;
+    }
+    let loader = "[aria-busy=\"true\"], [class*=\"spinner\" i], [class*=\"loader\" i], \
+                  img[src*=\"loader\" i], img[src*=\"loading\" i]";
+    if doc.select(&sel(loader)).next().is_some() {
+        return Some("it has a loading indicator");
+    }
+    const CALLS: &[&str] = &[
+        "fetch(",
+        "$.ajax(",
+        "$.get(",
+        "$.getjson(",
+        "jquery.ajax(",
+        "xmlhttprequest",
+        "axios.",
+    ];
+    let fetches = doc.select(&sel("script:not([src])")).any(|s| {
+        let code = s.text().collect::<String>().to_lowercase();
+        CALLS.iter().any(|c| code.contains(c))
+    });
+    if fetches {
+        return Some("a script on it requests data");
+    }
+    let data_attribute = doc.root_element().descendent_elements().any(|e| {
+        e.value().attrs().any(|(name, v)| {
+            name.starts_with("data-") && v.len() > 2000 && v.trim_start().starts_with(['[', '{'])
+        })
+    });
+    data_attribute.then_some("its data sits in an attribute for a script to draw")
+}
+
 fn gather_facts(doc: &Html, html: &str, title: Option<&str>, full_text: &str) -> PageFacts {
     let script_count = doc
         .select(&sel("script"))
@@ -462,7 +550,22 @@ fn gather_facts(doc: &Html, html: &str, title: Option<&str>, full_text: &str) ->
     let empty_spa_root = doc
         .select(&sel(SPA_ROOTS))
         .any(|root| element_text(&root).chars().count() < 30);
+    // What the page's links and buttons say.
+    let controls: Vec<String> = doc
+        .select(&sel(
+            "a, button, [role=\"button\"], input[type=\"submit\" i]",
+        ))
+        .map(|e| match e.value().attr("value") {
+            Some(v) if e.value().name() == "input" => v.to_string(),
+            _ => e.text().collect::<Vec<_>>().join(" "),
+        })
+        .map(|label| label.split_whitespace().collect::<Vec<_>>().join(" "))
+        .filter(|label| label.len() < 40)
+        .collect();
     PageFacts {
+        loads_later: loads_later(doc, script_count, full_text.chars().count()),
+        offers_login: controls.iter().any(|c| is_login_label(c)),
+        offers_logout: controls.iter().any(|c| is_logout_label(c)),
         title: title.map(str::to_string),
         visible_text_len: full_text.chars().count(),
         html_len: html.len(),
@@ -567,10 +670,24 @@ pub fn extract_html(html: &str, base: &Url, opts: &ExtractOptions) -> Result<Ext
         })
     };
 
-    let (title, text, mut markdown, extraction) = match article {
+    let mut from_main = None;
+    let article = article.filter(|a| {
+        if !lost_a_table(&doc, &a.text) {
+            return true;
+        }
+        from_main = main_content(html);
+        false
+    });
+
+    let mut author = None;
+    let (title, mut text, mut markdown, extraction) = match article {
         Some(a) => {
             description = description.or(a.excerpt);
             site_name = site_name.or(a.site_name);
+            // Reader mode takes the author's name out of the text.
+            author = a.byline.clone().filter(|b| {
+                b.chars().count() <= 100 && !a.text.contains(b.as_str()) && !b.contains("://")
+            });
             byline = byline.or(a.byline);
             published = published.or(a.published_time);
             lang = lang.or(a.lang);
@@ -581,8 +698,15 @@ pub fn extract_html(html: &str, base: &Url, opts: &ExtractOptions) -> Result<Ext
             };
             (title, a.text, a.markdown, "readability")
         }
-        None => (page_title, full_text, full_md, "full_page"),
+        None => match from_main {
+            Some((text, md)) => (page_title, text, md, "main"),
+            None => (page_title, full_text, full_md, "full_page"),
+        },
     };
+    if let Some(name) = author {
+        text = format!("{name}\n\n{text}");
+        markdown = format!("{name}\n\n{markdown}");
+    }
     if let Some(t) = &title
         && !markdown.is_empty()
         && !has_leading_h1(&markdown)
@@ -887,6 +1011,56 @@ actual change in water level is at any given harbour.</p>
         assert!(crate::detect::detect_js_shell(&e.facts).is_some());
         // the noscript notice is not content
         assert!(!e.text.contains("enable JavaScript"), "{}", e.text);
+    }
+
+    #[test]
+    fn pages_that_load_their_data_later_are_noticed() {
+        let words = "<p>Pick a year to see the films of that year.</p>".repeat(8);
+        let sign = |body: &str| {
+            let page = format!("<html><body>{words}{body}<script src=a.js></script></body></html>");
+            extract(&page).facts.loads_later
+        };
+        let table =
+            |rows: &str| format!("<table><tr><th>Title</th><th>Awards</th></tr>{rows}</table>");
+        assert!(sign(&table("")).unwrap().contains("no rows"));
+        assert!(sign("<img src='/img/ajax-loader.gif'>").is_some());
+        assert!(sign("<script>fetch('/api/reviews').then(show)</script>").is_some());
+        let items = format!("[{}]", "{\"id\":1,\"name\":\"Laptop\"},".repeat(100));
+        assert!(sign(&format!("<div data-items='{items}'></div>")).is_some());
+
+        assert_eq!(sign(""), None);
+        assert_eq!(sign(&table("<tr><td>Hugo</td><td>5</td></tr>")), None);
+        // A long page is taken to be complete, scripts or not.
+        let long = "<p>Plenty of words in this article.</p>".repeat(120);
+        assert_eq!(
+            sign(&format!("{long}<script>fetch('/stats')</script>")),
+            None
+        );
+    }
+
+    #[test]
+    fn a_large_table_is_not_lost_to_reader_mode() {
+        let article = Html::parse_document(&format!(
+            "<table>{}</table>",
+            (0..20)
+                .map(|i| format!(
+                    "<tr><td>{i}</td><td>Element-{i}</td><td>{}</td></tr>",
+                    i * 2
+                ))
+                .collect::<String>()
+        ));
+        assert!(lost_a_table(&article, "An introduction to the elements."));
+        let kept: String = (0..20)
+            .map(|i| format!("{i} Element-{i} {} ", i * 2))
+            .collect();
+        assert!(!lost_a_table(&article, &kept));
+
+        // The page around the table goes along, its menus do not.
+        let (text, _) = main_content(
+            "<body><nav>Menu</nav><main><p>Intro</p><table><tr><td>Cell</td></tr></table></main></body>",
+        )
+        .unwrap();
+        assert!(text.contains("Cell") && !text.contains("Menu"), "{text}");
     }
 
     #[test]

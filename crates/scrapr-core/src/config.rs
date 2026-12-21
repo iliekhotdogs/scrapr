@@ -136,6 +136,10 @@ pub struct BrowserConfig {
     pub user_agent: Option<String>,
     /// How long to wait for another scrapr process using the same profile.
     pub lock_timeout_secs: u64,
+    /// More sites to read with the saved login straight away, instead of
+    /// only when they show a login wall. The sites `scrapr login` knows by
+    /// name are read that way already.
+    pub login_first: Vec<String>,
 }
 
 impl Default for BrowserConfig {
@@ -148,6 +152,7 @@ impl Default for BrowserConfig {
             settle_ms: 4000,
             user_agent: None,
             lock_timeout_secs: 60,
+            login_first: Vec::new(),
         }
     }
 }
@@ -720,6 +725,9 @@ pub const CONFIG_TEMPLATE: &str = r#"# scrapr configuration. Every key is option
 # nav_timeout_secs = 30
 # settle_ms = 4000
 # lock_timeout_secs = 60
+# More sites to read with your saved login straight away (after `scrapr login`),
+# instead of only when they show a login wall.
+# login_first = ["example.org"]
 
 # [youtube]
 # yt_dlp_path = 'C:\Users\you\.local\bin\yt-dlp.exe'

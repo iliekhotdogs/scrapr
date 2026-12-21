@@ -16,7 +16,7 @@ use crate::cookies::{ImportedCookie, cookie_header};
 use crate::engine::{FetchOptions, Mode, Scrapr};
 use crate::http::{HttpError, HttpResponse, RequestOptions};
 use crate::profile;
-use crate::result::{AdapterKind, FetchResult, Method, Status, now_unix};
+use crate::result::{AdapterKind, FetchResult, Method, Status, ViewedAs, now_unix};
 use serde_json::Value;
 use url::Url;
 
@@ -357,6 +357,8 @@ impl Scrapr {
                     .await
                 {
                     Ok(parsed) => {
+                        // Refused as a visitor, answered with the session.
+                        result.viewed_as = ViewedAs::LoggedIn;
                         notes.push(
                             "reddit_session: reddit refused the logged-out request, so your saved \
                              reddit session was used"
@@ -389,6 +391,9 @@ impl Scrapr {
         if opts.mode == Mode::Browser || (opts.mode == Mode::Auto && have_profile) {
             match self.reddit_via_browser(&plan, with_session).await {
                 Ok(parsed) => {
+                    if have_profile {
+                        result.viewed_as = ViewedAs::Unknown;
+                    }
                     return Some(self.reddit_ok(result, &parsed, &plan, Method::Browser, notes));
                 }
                 Err(r) => {
