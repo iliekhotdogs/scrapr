@@ -9,7 +9,7 @@
     {
       "name": "scrapr",
       "source": "./integrations/claude-code",
-      "description": "The scrapr MCP server (fetch, crawl, extract, transcript, reddit_thread) plus a skill that says when to use each. Needs the scrapr binary on PATH."
+      "description": "The scrapr MCP server (fetch, crawl, extract, transcript, reddit_thread, swarm_start, swarm_status, swarm_results, swarm_cancel) plus a skill that says when to use each. Needs the scrapr binary on PATH."
     }
   ]
 }

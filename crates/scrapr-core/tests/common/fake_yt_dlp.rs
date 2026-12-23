@@ -29,14 +29,30 @@ pub const PRIVATE: &str = "private0001";
 pub const GONE: &str = "gone0000001";
 /// YouTube asks to prove you are not a bot, session or not.
 pub const BOT_CHECK: &str = "botcheck001";
+/// How the ids of videos begin that YouTube shows to nobody without a login:
+/// it asks visitors to prove that they are not a bot.
+pub const NO_VISITORS: &str = "novisitors";
 /// yt-dlp hangs.
 pub const SLOW: &str = "slow0000001";
 /// Nothing to download; readable with `--ignore-no-formats-error`.
 pub const NO_FORMATS: &str = "noformats01";
 /// Ten minutes long; the written captions cover the first 50 seconds.
 pub const PARTIAL: &str = "partial0001";
+/// The same, with the recognised speech refused with HTTP 429.
+pub const PARTIAL_429: &str = "partial4290";
 /// The caption download is refused with HTTP 429.
 pub const CAPTION_429: &str = "caption4290";
+/// The caption download fails with HTTP 503.
+pub const CAPTION_503: &str = "caption5030";
+/// The metadata is refused with HTTP 403.
+pub const FORBIDDEN: &str = "forbidden01";
+/// The metadata, or only the captions, are refused with HTTP 403 without a
+/// login.
+pub const FORBIDDEN_TO_VISITORS: &str = "visitors403";
+pub const CAPTION_403: &str = "caption4030";
+/// YouTube wants fewer requests, and says so in its own words.
+pub const RATE_LIMITED: &str = "ratelimited";
+pub const CAPTCHA: &str = "captcha0001";
 /// yt-dlp prints something that is not JSON.
 pub const GARBAGE: &str = "garbage0001";
 
@@ -179,7 +195,7 @@ fn info_for(id: &str) -> Value {
             info["subtitles"] = json!({"ja": track(id, "ja")});
             info["automatic_captions"] = json!({});
         }
-        PARTIAL => {
+        PARTIAL | PARTIAL_429 => {
             info["duration"] = json!(600);
             info["duration_string"] = json!("10:00");
             info["language"] = json!("en");
@@ -248,12 +264,30 @@ fn dump_info(call: &Call, logged_in: bool) -> ExitCode {
                  this video"
             ));
         }
-        BOT_CHECK => {
+        _ if id == BOT_CHECK || (id.starts_with(NO_VISITORS) && !logged_in) => {
             return fail(&format!(
                 "ERROR: [youtube] {id}: Sign in to confirm you're not a bot. Use \
                  --cookies-from-browser or --cookies for the authentication. See  \
                  https://github.com/yt-dlp/yt-dlp/wiki/FAQ#how-do-i-pass-cookies-to-yt-dlp  for \
                  how to manually pass cookies"
+            ));
+        }
+        _ if id == FORBIDDEN || (id == FORBIDDEN_TO_VISITORS && !logged_in) => {
+            return fail(&format!(
+                "ERROR: [youtube] {id}: Unable to download API page: HTTP Error 403: Forbidden \
+                 (caused by <HTTPError 403: Forbidden>)"
+            ));
+        }
+        RATE_LIMITED => {
+            return fail(&format!(
+                "ERROR: [youtube] {id}: Video unavailable. This content isn't available, try \
+                 again later. The current session has been rate-limited by YouTube for up to an \
+                 hour. It is recommended to use `-t sleep` to add a delay between video requests"
+            ));
+        }
+        CAPTCHA => {
+            return fail(&format!(
+                "ERROR: [youtube] {id}: YouTube is requiring a captcha challenge before playback"
             ));
         }
         SLOW => {
@@ -290,7 +324,7 @@ fn dump_info(call: &Call, logged_in: bool) -> ExitCode {
 }
 
 /// The second run: one caption track of the video in `--load-info-json`.
-fn write_captions(call: &Call, info_path: &str) -> ExitCode {
+fn write_captions(call: &Call, info_path: &str, logged_in: bool) -> ExitCode {
     let info: Value = match std::fs::read_to_string(info_path)
         .ok()
         .and_then(|t| serde_json::from_str(&t).ok())
@@ -322,15 +356,28 @@ fn write_captions(call: &Call, info_path: &str) -> ExitCode {
         eprintln!("WARNING: [youtube] {id}: There are no subtitles for the requested languages");
         return ExitCode::SUCCESS;
     }
-    if id == CAPTION_429 {
+    if id == CAPTION_429 || (id == PARTIAL_429 && auto) {
         eprintln!(
             "ERROR: Unable to download video subtitles for '{lang}': HTTP Error 429: Too Many \
              Requests"
         );
         return ExitCode::from(1);
     }
+    if id == CAPTION_403 && !logged_in {
+        eprintln!(
+            "ERROR: Unable to download video subtitles for '{lang}': HTTP Error 403: Forbidden"
+        );
+        return ExitCode::from(1);
+    }
+    if id == CAPTION_503 {
+        eprintln!(
+            "ERROR: Unable to download video subtitles for '{lang}': HTTP Error 503: Service \
+             Unavailable"
+        );
+        return ExitCode::from(1);
+    }
     let (ext, body) = match (id.as_str(), auto) {
-        (PARTIAL, false) => ("json3", json3(5, 10, "written")),
+        (PARTIAL | PARTIAL_429, false) => ("json3", json3(5, 10, "written")),
         (PARTIAL, true) => ("json3", json3(59, 10, "recognised")),
         (_, true) => ("vtt", CAPTIONS_VTT.to_string()),
         (_, false) => ("json3", CAPTIONS_JSON3.to_string()),
@@ -382,7 +429,7 @@ pub fn run() -> ExitCode {
         }
     }
     if let Some(info_path) = call.value_of("--load-info-json") {
-        return write_captions(&call, &info_path);
+        return write_captions(&call, &info_path, cookies == Some(true));
     }
     if call.has("--dump-single-json") {
         return dump_info(&call, cookies == Some(true));

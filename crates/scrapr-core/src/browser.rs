@@ -7,22 +7,25 @@
 //! `HeadlessChrome` User-Agent. A site that refuses that gets reported as
 //! `blocked`.
 //!
-//! Every request the page makes is checked by the SSRF guard (unless
-//! private addresses were allowed), so a page cannot use the browser to
-//! reach localhost or the local network.
+//! Every request the page makes is checked by the SSRF guard, so a page
+//! cannot use the browser to reach localhost or the local network (unless
+//! private addresses were allowed). When a page is led on to another one, that
+//! request waits for its turn under the rate limit.
 
 use crate::cookies::{ImportedCookie, SameSite};
 use crate::guard::{SsrfBlocked, SsrfGuard};
-use crate::http::{ContentKind, content_kind};
+use crate::http::{
+    ContentKind, MAX_RETRY_AFTER, WAY_CLOSED, content_kind, is_retryable_status, parse_retry_after,
+};
 use crate::procguard;
 use crate::profile::{self, ProfileLock};
-use crate::rate::RateLimiter;
+use crate::rate::{RateLimiter, SITE_STOPPED, TooFar};
 use base64::Engine;
 use chromiumoxide::Page;
 use chromiumoxide::browser::{Browser, BrowserConfig};
 use chromiumoxide::cdp::browser_protocol::fetch::{
     ContinueRequestParams, EnableParams as FetchEnableParams, EventRequestPaused,
-    FailRequestParams, RequestPattern, RequestStage,
+    FailRequestParams, RequestId, RequestPattern, RequestStage,
 };
 use chromiumoxide::cdp::browser_protocol::network::{
     CookieParam, CookieSameSite, ErrorReason, EventLoadingFailed, EventLoadingFinished,
@@ -66,7 +69,19 @@ pub enum BrowserError {
     Navigation(String),
     #[error("browser error: {0}")]
     Other(String),
+    #[error("{SITE_STOPPED}")]
+    SiteStopped,
+    #[error("{WAY_CLOSED}")]
+    WayClosed,
+    /// Swarm runs: the page would have to wait for longer than the saved
+    /// profile may be held, for its turn at the site (`for_turn`) or for a
+    /// tab. To be asked for again, after waiting without the profile.
+    #[error("the saved profile is needed elsewhere before the page's turn comes")]
+    HoldOver { for_turn: bool },
 }
+
+/// How late a page may be for a turn that was taken in advance.
+const TURN_LASTS: Duration = Duration::from_millis(300);
 
 fn other(e: impl std::fmt::Display) -> BrowserError {
     BrowserError::Other(e.to_string())
@@ -93,6 +108,12 @@ pub struct BrowserSettings {
     /// Cookies to load into the browser at start.
     pub cookies: Vec<ImportedCookie>,
     pub max_tabs: usize,
+    /// The longest the session may be in use, counted from the moment it got
+    /// the profile's lock. A page still loading then is given up on, so the
+    /// profile can be handed over on time. `None`: no limit.
+    pub max_hold: Option<Duration>,
+    /// Swarm runs: the tabs all browsers of the run may have open together.
+    pub tab_budget: Option<Arc<tokio::sync::Semaphore>>,
 }
 
 /// Per-page options.
@@ -103,6 +124,41 @@ pub struct PageRequest {
     /// The longest to wait for it. The navigation timeout when not set,
     /// and never longer than that.
     pub wait_limit: Option<Duration>,
+    /// Keep the answers the page gets to certain requests of its own.
+    pub capture: Option<Capture>,
+    /// The turn at the site that was taken for this page already (see
+    /// [`RateLimiter::take_turn`]).
+    pub turn: Option<Instant>,
+    /// As in [`crate::http::RequestOptions::visitor`].
+    pub visitor: bool,
+    /// As in [`crate::http::RequestOptions::way_in`].
+    pub way_in: Option<String>,
+}
+
+/// Which of a page's own requests to keep the answers to, and how long to
+/// scroll down so that the page asks for more. Nothing is requested on the
+/// page's behalf.
+#[derive(Debug, Clone)]
+pub struct Capture {
+    /// What the path of such a request ends with. Only requests to the
+    /// page's own site count.
+    pub path_end: &'static str,
+    /// How many items the answers so far hold together that belong to
+    /// `about`.
+    pub count: fn(&[String], &str) -> usize,
+    pub about: String,
+    /// Enough items; scrolling stops here.
+    pub want: usize,
+    /// Scrolling stops after this long.
+    pub limit: Duration,
+}
+
+/// One answer kept by a [`Capture`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Captured {
+    pub status: u16,
+    /// Empty when the answer was an error or could not be read.
+    pub body: String,
 }
 
 /// What the browser ended up showing.
@@ -120,6 +176,31 @@ pub struct RenderedPage {
     pub truncated: bool,
     pub redirects: Vec<String>,
     pub warnings: Vec<String>,
+    /// The answers a [`Capture`] asked for, in the order they came.
+    pub captured: Vec<Captured>,
+}
+
+impl RenderedPage {
+    /// The answer of a server that sent an error status and no page.
+    fn without_a_body(
+        doc: DocResponse,
+        asked_for: &Url,
+        redirects: Vec<String>,
+        warnings: Vec<String>,
+    ) -> Self {
+        Self {
+            final_url: Url::parse(&doc.url).unwrap_or_else(|_| asked_for.clone()),
+            http_status: Some(doc.status),
+            mime: Some(doc.mime).filter(|m| !m.is_empty()),
+            html: Some(String::new()),
+            text_body: None,
+            unsupported: None,
+            truncated: false,
+            redirects,
+            warnings,
+            captured: Vec::new(),
+        }
+    }
 }
 
 /// A cookie without its value: enough to tell whether a session exists.
@@ -138,6 +219,8 @@ struct DocResponse {
     url: String,
     status: u16,
     mime: String,
+    /// How long the server asked to be left alone (`Retry-After`).
+    retry_after: Option<Duration>,
 }
 
 #[derive(Debug, Default)]
@@ -148,10 +231,72 @@ struct NavState {
     redirects: Vec<String>,
     blocked_main: Option<SsrfBlocked>,
     blocked_other: usize,
+    /// How often the page was led on.
+    led: u32,
+    /// The last of these requests waits for its turn.
+    in_line: bool,
+    /// When the last of these turns came.
+    turn_came: Option<Instant>,
+    /// Its turn was too far away to wait for.
+    turn_missed: Option<String>,
+}
+
+impl NavState {
+    /// Why the page the tab was led to was not asked for, if it was not.
+    fn stopped(&self) -> Option<BrowserError> {
+        let missed = || self.turn_missed.clone().map(BrowserError::Navigation);
+        self.blocked_main
+            .clone()
+            .map(BrowserError::Blocked)
+            .or_else(missed)
+    }
 }
 
 fn lock_state(state: &Mutex<NavState>) -> std::sync::MutexGuard<'_, NavState> {
     state.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// A tab, closed when this goes away: also when whoever waited for the page
+/// stopped waiting.
+struct Tab {
+    page: Page,
+    /// Follows the page's events.
+    pump: Option<tokio::task::JoinHandle<()>>,
+    closed: bool,
+}
+
+impl Tab {
+    async fn close(mut self) {
+        self.closed = true;
+        if let Some(task) = self.pump.take() {
+            task.abort();
+        }
+        let _ = tokio::time::timeout(Duration::from_secs(5), self.page.clone().close()).await;
+    }
+}
+
+impl Drop for Tab {
+    fn drop(&mut self) {
+        if let Some(task) = self.pump.take() {
+            task.abort();
+        }
+        if !self.closed
+            && let Ok(runtime) = tokio::runtime::Handle::try_current()
+        {
+            let page = self.page.clone();
+            runtime.spawn(async move {
+                let _ = tokio::time::timeout(Duration::from_secs(5), page.close()).await;
+            });
+        }
+    }
+}
+
+/// `None`: it took longer than until `by`.
+async fn until<T>(by: Option<Instant>, what: impl Future<Output = T>) -> Option<T> {
+    match by {
+        Some(by) => tokio::time::timeout_at(by.into(), what).await.ok(),
+        None => Some(what.await),
+    }
 }
 
 /// One running Chrome. Pages are fetched in tabs; several can be open at
@@ -164,6 +309,8 @@ pub struct BrowserSession {
     limiter: Arc<RateLimiter>,
     tabs: tokio::sync::Semaphore,
     closed: AtomicBool,
+    /// When the profile's lock was taken.
+    opened: Instant,
     _lock: Option<ProfileLock>,
 }
 
@@ -272,14 +419,13 @@ fn to_cookie_param(c: &ImportedCookie) -> Option<CookieParam> {
     Some(p)
 }
 
-async fn next_opt<S>(stream: &mut Option<S>) -> Option<S::Item>
-where
-    S: futures::Stream + Unpin,
-{
-    match stream {
-        Some(s) => s.next().await,
-        None => std::future::pending().await,
-    }
+/// The `Retry-After` among the headers of a response, as Chrome gives them.
+fn retry_after(headers: &serde_json::Value) -> Option<Duration> {
+    let (_, value) = headers
+        .as_object()?
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case("retry-after"))?;
+    parse_retry_after(value.as_str()?, chrono::Utc::now())
 }
 
 fn counts_for_loading(kind: Option<&ResourceType>) -> bool {
@@ -295,13 +441,23 @@ fn counts_for_loading(kind: Option<&ResourceType>) -> bool {
     )
 }
 
+/// How often a page may be led on after it loaded, with time for each.
+const MOST_LED: u32 = 5;
+
+/// How long a page that is led on to `host` waits for its turn there: at
+/// least as long as a few other tabs need for theirs.
+fn redirect_patience(limiter: &RateLimiter, host: &str) -> Duration {
+    let turns = 5.0 / limiter.rps_for(host).max(0.000_1);
+    Duration::from_secs_f64(turns).max(Duration::from_secs(30))
+}
+
 /// Streams of the page events the fetcher watches.
 struct PageEvents {
     responses: EventStream<EventResponseReceived>,
     will_send: EventStream<EventRequestWillBeSent>,
     finished: EventStream<EventLoadingFinished>,
     failed: EventStream<EventLoadingFailed>,
-    paused: Option<EventStream<EventRequestPaused>>,
+    paused: EventStream<EventRequestPaused>,
 }
 
 /// Follow the page's network activity and enforce the SSRF guard on every
@@ -309,11 +465,16 @@ struct PageEvents {
 async fn pump_events(
     page: Page,
     guard: Arc<SsrfGuard>,
+    limiter: Arc<RateLimiter>,
+    asked_for: Url,
     main_frame: Option<String>,
     state: Arc<Mutex<NavState>>,
     mut ev: PageEvents,
 ) {
     let mut verdicts: HashMap<String, Result<(), SsrfBlocked>> = HashMap::new();
+    // The page's first document had its turn before the tab was opened.
+    let mut begun = false;
+    let mut in_line = tokio::task::JoinSet::new();
     loop {
         tokio::select! {
             Some(e) = ev.responses.next() => {
@@ -324,6 +485,7 @@ async fn pump_events(
                         url: e.response.url.clone(),
                         status: u16::try_from(e.response.status).unwrap_or(0),
                         mime: e.response.mime_type.to_ascii_lowercase(),
+                        retry_after: retry_after(e.response.headers.inner()),
                     });
                 }
             }
@@ -345,8 +507,19 @@ async fn pump_events(
             Some(e) = ev.failed.next() => {
                 lock_state(&state).inflight.remove(e.request_id.inner());
             }
-            Some(e) = next_opt(&mut ev.paused) => {
+            Some(e) = ev.paused.next() => {
+                let is_main_doc = e.resource_type == ResourceType::Document
+                    && (main_frame.is_none()
+                        || Some(e.frame_id.inner()) == main_frame.as_ref());
                 let verdict = match Url::parse(&e.request.url) {
+                    // Led by a redirect to a site that is to be left alone.
+                    Ok(u) if is_main_doc
+                        && u.host_str().is_some_and(|host| {
+                            limiter.is_off_limits(host, asked_for.host_str().unwrap_or(host), false)
+                        }) =>
+                    {
+                        Err(SsrfBlocked(SITE_STOPPED.to_string()))
+                    }
                     Ok(u) if matches!(u.scheme(), "http" | "https") => {
                         let key = format!(
                             "{}:{}",
@@ -369,35 +542,209 @@ async fn pump_events(
                     // data:, blob:, about: and friends never leave the browser.
                     _ => Ok(()),
                 };
-                match verdict {
-                    Ok(()) => {
-                        let _ = page
-                            .execute(ContinueRequestParams::new(e.request_id.clone()))
-                            .await;
-                    }
-                    Err(blocked) => {
-                        let is_main_doc = e.resource_type == ResourceType::Document
-                            && (main_frame.is_none()
-                                || Some(e.frame_id.inner()) == main_frame.as_ref());
+                let goes_on = is_main_doc && std::mem::replace(&mut begun, true);
+                let next_host = Url::parse(&e.request.url)
+                    .ok()
+                    .filter(|u| goes_on && matches!(u.scheme(), "http" | "https"))
+                    .and_then(|u| u.host_str().map(str::to_string));
+                let request = PausedRequest {
+                    page: page.clone(),
+                    id: e.request_id.clone(),
+                    is_main_doc,
+                    state: state.clone(),
+                };
+                match next_host {
+                    // A redirect is a request like any other: it waits for
+                    // its turn, while the rest of the page goes on.
+                    Some(host) if verdict.is_ok() => {
+                        let limiter = limiter.clone();
+                        let from = asked_for.host_str().unwrap_or(&host).to_string();
                         {
                             let mut st = lock_state(&state);
-                            if is_main_doc {
-                                st.blocked_main.get_or_insert(blocked);
-                            } else {
-                                st.blocked_other += 1;
-                            }
+                            st.led += 1;
+                            st.in_line = true;
                         }
-                        let _ = page
-                            .execute(FailRequestParams::new(
-                                e.request_id.clone(),
-                                ErrorReason::BlockedByClient,
-                            ))
-                            .await;
+                        in_line.spawn(async move {
+                            let most = redirect_patience(&limiter, &host);
+                            let turn = limiter.acquire_within(&host, Some(most)).await;
+                            {
+                                let mut st = lock_state(&request.state);
+                                st.in_line = false;
+                                st.turn_came = Some(Instant::now());
+                                if let Err(TooFar(wait)) = turn {
+                                    st.turn_missed = Some(format!(
+                                        "the page leads to {host}, and the rate limit has no turn \
+                                         for that within {} s (the next one is in {} s)",
+                                        most.as_secs(),
+                                        wait.as_secs()
+                                    ));
+                                }
+                            }
+                            if turn.is_err() {
+                                request.fail(ErrorReason::TimedOut).await;
+                            } else if limiter.is_off_limits(&host, &from, false) {
+                                request.answer(Err(SsrfBlocked(SITE_STOPPED.to_string()))).await;
+                            } else {
+                                request.answer(Ok(())).await;
+                            }
+                        });
                     }
+                    _ => request.answer(verdict).await,
                 }
             }
+            Some(_) = in_line.join_next() => {}
             else => break,
         }
+    }
+}
+
+/// A request of a page that waits for permission.
+struct PausedRequest {
+    page: Page,
+    id: RequestId,
+    is_main_doc: bool,
+    state: Arc<Mutex<NavState>>,
+}
+
+impl PausedRequest {
+    async fn answer(self, verdict: Result<(), SsrfBlocked>) {
+        let Err(blocked) = verdict else {
+            let _ = self.page.execute(ContinueRequestParams::new(self.id)).await;
+            return;
+        };
+        {
+            let mut st = lock_state(&self.state);
+            if self.is_main_doc {
+                st.blocked_main.get_or_insert(blocked);
+            } else {
+                st.blocked_other += 1;
+            }
+        }
+        self.fail(ErrorReason::BlockedByClient).await;
+    }
+
+    async fn fail(self, why: ErrorReason) {
+        let _ = self
+            .page
+            .execute(FailRequestParams::new(self.id, why))
+            .await;
+    }
+}
+
+/// Collects the answers a page gets to certain requests of its own.
+struct Capturing {
+    kept: Arc<Mutex<Vec<Captured>>>,
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl Capturing {
+    /// The most answers to keep; a page that asks more often is not
+    /// scrolled that far.
+    const MOST: usize = 60;
+
+    async fn start(page: &Page, url: &Url, path_end: &'static str) -> Result<Self, BrowserError> {
+        let mut responses = page
+            .event_listener::<EventResponseReceived>()
+            .await
+            .map_err(other)?;
+        let kept: Arc<Mutex<Vec<Captured>>> = Arc::default();
+        let (page, own_site) = (page.clone(), url.host_str().map(profile::site_key));
+        let task = tokio::spawn({
+            let kept = kept.clone();
+            async move {
+                let mut n = 0;
+                while let Some(e) = responses.next().await {
+                    // A preflight asks for permission; it has no answer.
+                    if e.r#type == ResourceType::Preflight || n >= Self::MOST {
+                        continue;
+                    }
+                    let is_wanted = Url::parse(&e.response.url).is_ok_and(|u| {
+                        u.path().ends_with(path_end)
+                            && u.host_str().map(profile::site_key) == own_site
+                    });
+                    if !is_wanted {
+                        continue;
+                    }
+                    n += 1;
+                    let status = u16::try_from(e.response.status).unwrap_or(0);
+                    let body = if status == 200 {
+                        whole_body(&page, e.request_id.inner()).await
+                    } else {
+                        String::new()
+                    };
+                    kept.lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .push(Captured { status, body });
+                }
+            }
+        });
+        Ok(Self { kept, task })
+    }
+
+    fn look<T>(&self, at: impl FnOnce(&[Captured]) -> T) -> T {
+        at(&self.kept.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+
+    fn answers(&self) -> usize {
+        self.look(<[Captured]>::len)
+    }
+
+    fn bodies(&self) -> Vec<String> {
+        self.look(|kept| kept.iter().map(|c| c.body.clone()).collect())
+    }
+
+    /// The status of an answer that said no more.
+    fn refused(&self) -> Option<u16> {
+        self.look(|kept| {
+            kept.iter()
+                .map(|c| c.status)
+                .find(|s| matches!(s, 403 | 429))
+        })
+    }
+
+    fn take(self) -> Vec<Captured> {
+        self.look(<[Captured]>::to_vec)
+    }
+}
+
+impl Drop for Capturing {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+/// The body of a JSON answer. Chrome announces an answer before it has all
+/// of it, and the note that it is complete can come first, so the body is
+/// asked for until it is whole.
+async fn whole_body(page: &Page, request_id: &str) -> String {
+    let mut body = String::new();
+    for _ in 0..50 {
+        if let Some(read) = read_body(page, request_id).await
+            && !read.is_empty()
+        {
+            body = read;
+            if serde_json::from_str::<serde::de::IgnoredAny>(&body).is_ok() {
+                break;
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    body
+}
+
+/// The body of a response exactly as it was received.
+async fn read_body(page: &Page, request_id: &str) -> Option<String> {
+    let resp = page
+        .execute(GetResponseBodyParams::new(request_id.to_string()))
+        .await
+        .ok()?;
+    if resp.result.base64_encoded {
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(resp.result.body.as_bytes())
+            .ok()?;
+        Some(String::from_utf8_lossy(&bytes).into_owned())
+    } else {
+        Some(resp.result.body.clone())
     }
 }
 
@@ -450,11 +797,13 @@ impl BrowserSession {
             },
             None => None,
         };
+        let opened = Instant::now();
         std::fs::create_dir_all(&settings.user_data_dir).map_err(|e| {
             BrowserError::Launch(format!("cannot create the profile directory: {e}"))
         })?;
         recover_orphan(&settings.user_data_dir).await;
-        if profile::chrome_is_using(&settings.user_data_dir) {
+        // The last browser on it may still be on its way out.
+        if !profile::wait_until_free(&settings.user_data_dir, Duration::from_secs(5)).await {
             return Err(BrowserError::ProfileBusy);
         }
 
@@ -515,6 +864,7 @@ impl BrowserSession {
             guard,
             limiter,
             closed: AtomicBool::new(false),
+            opened,
             _lock: lock,
         };
 
@@ -554,6 +904,11 @@ impl BrowserSession {
         &self.settings
     }
 
+    /// How long this session has held its profile.
+    pub fn held_for(&self) -> Duration {
+        self.opened.elapsed()
+    }
+
     /// Open `url` in a new tab, wait for it to render, and read it.
     pub async fn fetch_page(
         &self,
@@ -564,28 +919,86 @@ impl BrowserSession {
             .check_url(url)
             .await
             .map_err(BrowserError::Blocked)?;
-        let _permit = self
-            .tabs
-            .acquire()
-            .await
-            .map_err(|_| BrowserError::Other("the browser was closed".into()))?;
-        if let Some(host) = url.host_str() {
-            self.limiter.acquire(host).await;
+        // A profile that is to be handed over is not held for the sake of
+        // waiting: what has not begun by half the time does not begin.
+        let by = self.settings.max_hold.map(|hold| self.opened + hold / 2);
+        let later = BrowserError::HoldOver { for_turn: false };
+        let _permit = match until(by, self.tabs.acquire()).await {
+            Some(permit) => {
+                permit.map_err(|_| BrowserError::Other("the browser was closed".into()))?
+            }
+            None => return Err(later),
+        };
+        let _budget = match &self.settings.tab_budget {
+            Some(budget) => match until(by, budget.acquire()).await {
+                Some(permit) => permit.ok(),
+                None => return Err(later),
+            },
+            None => None,
+        };
+        // A turn that is over is lost: the next one may be here already.
+        let turn = req.turn.filter(|turn| turn.elapsed() < TURN_LASTS);
+        let host = url.host_str().unwrap_or_default();
+        if turn.is_none() {
+            let most = by.map(|by| by.saturating_duration_since(Instant::now()));
+            self.limiter
+                .acquire_within(host, most)
+                .await
+                .map_err(|_: TooFar| BrowserError::HoldOver { for_turn: true })?;
         }
-        let page = {
+        let mut tab = {
             let slot = self.browser.lock().await;
             let browser = slot
                 .as_ref()
                 .ok_or_else(|| BrowserError::Other("the browser was closed".into()))?;
-            browser.new_page("about:blank").await.map_err(other)?
+            Tab {
+                page: browser.new_page("about:blank").await.map_err(other)?,
+                pump: None,
+                closed: false,
+            }
         };
-        let state = Arc::new(Mutex::new(NavState::default()));
-        let mut pump: Option<tokio::task::JoinHandle<()>> = None;
-        let result = self.drive(&page, url, req, &state, &mut pump).await;
-        if let Some(task) = pump {
-            task.abort();
+        if let Some(turn) = turn {
+            tokio::time::sleep_until(turn.into()).await;
         }
-        let _ = tokio::time::timeout(Duration::from_secs(5), page.close()).await;
+        if self.limiter.is_off_limits(host, host, req.visitor) {
+            tab.close().await;
+            return Err(BrowserError::SiteStopped);
+        }
+        let way = req.way_in.as_deref();
+        if way.is_some_and(|way| self.limiter.is_way_closed(way)) {
+            tab.close().await;
+            return Err(BrowserError::WayClosed);
+        }
+        let state = Arc::new(Mutex::new(NavState::default()));
+        let driving = self.drive(&tab.page, url, req, &state, &mut tab.pump);
+        let result = match self.settings.max_hold {
+            Some(limit) => tokio::time::timeout_at((self.opened + limit).into(), driving)
+                .await
+                .unwrap_or(Err(BrowserError::Timeout)),
+            None => driving.await,
+        };
+        if let Ok(shown) = &result
+            && let Some(status) = shown.http_status
+            && let Some(host) = shown.final_url.host_str()
+        {
+            let asked = lock_state(&state)
+                .documents
+                .iter()
+                .rev()
+                .find(|d| d.status == status)
+                .and_then(|d| d.retry_after);
+            if status == 429 {
+                self.limiter.pause(host, asked).await;
+            } else if self.settings.tab_budget.is_some()
+                && is_retryable_status(status)
+                && let Some(asked) = asked
+            {
+                // A swarm run tries again, but not before that.
+                let pause = Some(asked.min(MAX_RETRY_AFTER));
+                self.limiter.pause(host, pause).await;
+            }
+        }
+        tab.close().await;
         result
     }
 
@@ -607,39 +1020,38 @@ impl BrowserSession {
             .flatten()
             .map(|f| f.inner().clone());
 
-        let intercept = !self.guard.allows_private();
         let events = PageEvents {
             responses: page.event_listener().await.map_err(other)?,
             will_send: page.event_listener().await.map_err(other)?,
             finished: page.event_listener().await.map_err(other)?,
             failed: page.event_listener().await.map_err(other)?,
-            paused: if intercept {
-                Some(page.event_listener().await.map_err(other)?)
-            } else {
-                None
-            },
+            paused: page.event_listener().await.map_err(other)?,
         };
         *pump = Some(tokio::spawn(pump_events(
             page.clone(),
             self.guard.clone(),
+            self.limiter.clone(),
+            url.clone(),
             main_frame.clone(),
             state.clone(),
             events,
         )));
-        if intercept {
-            page.execute(
-                FetchEnableParams::builder()
-                    .pattern(
-                        RequestPattern::builder()
-                            .url_pattern("*")
-                            .request_stage(RequestStage::Request)
-                            .build(),
-                    )
-                    .build(),
-            )
-            .await
-            .map_err(other)?;
-        }
+        let capturing = match &req.capture {
+            Some(wanted) => Some(Capturing::start(page, url, wanted.path_end).await?),
+            None => None,
+        };
+        page.execute(
+            FetchEnableParams::builder()
+                .pattern(
+                    RequestPattern::builder()
+                        .url_pattern("*")
+                        .request_stage(RequestStage::Request)
+                        .build(),
+                )
+                .build(),
+        )
+        .await
+        .map_err(other)?;
 
         let mut warnings: Vec<String> = Vec::new();
         let nav_timeout = self.settings.nav_timeout;
@@ -655,8 +1067,8 @@ impl BrowserSession {
             Ok(Ok(_)) => {}
             Err(_) | Ok(Err(CdpError::Timeout)) => timed_out = true,
             Ok(Err(CdpError::ChromeMessage(msg))) => {
-                if let Some(blocked) = lock_state(state).blocked_main.clone() {
-                    return Err(BrowserError::Blocked(blocked));
+                if let Some(why) = lock_state(state).stopped() {
+                    return Err(why);
                 }
                 if msg.contains("ERR_ABORTED") {
                     aborted = true;
@@ -690,21 +1102,17 @@ impl BrowserSession {
                 tokio::time::sleep(Duration::from_millis(50)).await;
             }
             return match answer {
-                Some(d) => Ok(RenderedPage {
-                    final_url: Url::parse(&d.url).unwrap_or_else(|_| url.clone()),
-                    http_status: Some(d.status),
-                    mime: Some(d.mime).filter(|m| !m.is_empty()),
-                    html: Some(String::new()),
-                    text_body: None,
-                    unsupported: None,
-                    truncated: false,
-                    redirects: lock_state(state).redirects.clone(),
-                    warnings,
-                }),
+                Some(d) => {
+                    let redirects = lock_state(state).redirects.clone();
+                    Ok(RenderedPage::without_a_body(d, url, redirects, warnings))
+                }
                 None => Err(BrowserError::Navigation(
                     "the server answered with an error status and an empty page".into(),
                 )),
             };
+        }
+        if timed_out && self.outlast_the_line(state).await {
+            timed_out = false;
         }
         if timed_out {
             if main_document(&lock_state(state)).is_none() {
@@ -735,6 +1143,7 @@ impl BrowserSession {
                         truncated: false,
                         redirects: lock_state(state).redirects.clone(),
                         warnings,
+                        captured: Vec::new(),
                     })
                 }
                 _ => Err(BrowserError::Navigation(
@@ -757,9 +1166,10 @@ impl BrowserSession {
             self.settle(page, state).await;
         }
 
-        if let Some(blocked) = lock_state(state).blocked_main.clone() {
-            // The page tried to send the tab somewhere private after loading.
-            return Err(BrowserError::Blocked(blocked));
+        if let Some(why) = lock_state(state).stopped() {
+            // The page tried to send the tab somewhere private after loading,
+            // say.
+            return Err(why);
         }
         let (doc, redirects, blocked_other) = {
             let st = lock_state(state);
@@ -777,6 +1187,10 @@ impl BrowserSession {
             .as_deref()
             .is_some_and(|u| u.starts_with("chrome-error://"))
         {
+            // The page led to one that answered with a status and no more.
+            if let Some(d) = doc.filter(|d| d.status >= 400) {
+                return Ok(RenderedPage::without_a_body(d, url, redirects, warnings));
+            }
             return Err(BrowserError::Navigation("the page failed to load".into()));
         }
         let final_url = current
@@ -806,6 +1220,7 @@ impl BrowserSession {
             truncated: false,
             redirects,
             warnings,
+            captured: Vec::new(),
         };
         match kind {
             ContentKind::Binary(m) => page_out.unsupported = Some(m),
@@ -818,7 +1233,7 @@ impl BrowserSession {
             }
             ContentKind::Json | ContentKind::Xml | ContentKind::Text => {
                 let raw = match &doc {
-                    Some(d) => self.response_body(page, &d.request_id).await,
+                    Some(d) => read_body(page, &d.request_id).await,
                     None => None,
                 };
                 let raw = match raw {
@@ -835,22 +1250,75 @@ impl BrowserSession {
                 page_out.truncated = truncated;
             }
         }
+        // Last, because scrolling takes what was at the top off some pages.
+        if let (Some(capturing), Some(wanted)) = (capturing, &req.capture) {
+            if page_out.http_status.is_none_or(|s| s < 400) {
+                self.scroll_for_more(page, url, wanted, &capturing).await;
+            }
+            page_out.captured = capturing.take();
+        }
         Ok(page_out)
     }
 
-    /// The body of a response exactly as it was received.
-    async fn response_body(&self, page: &Page, request_id: &str) -> Option<String> {
-        let resp = page
-            .execute(GetResponseBodyParams::new(request_id.to_string()))
-            .await
-            .ok()?;
-        if resp.result.base64_encoded {
-            let bytes = base64::engine::general_purpose::STANDARD
-                .decode(resp.result.body.as_bytes())
-                .ok()?;
-            Some(String::from_utf8_lossy(&bytes).into_owned())
-        } else {
-            Some(resp.result.body.clone())
+    /// Scroll down until the page has asked for enough, stops asking, is
+    /// refused, or the time is up.
+    async fn scroll_for_more(
+        &self,
+        page: &Page,
+        url: &Url,
+        wanted: &Capture,
+        capturing: &Capturing,
+    ) {
+        /// How long an answer may take after the page was scrolled.
+        const PATIENCE: Duration = Duration::from_secs(4);
+        /// Scrolls in a row that brought nothing new.
+        const MOST_IDLE: u32 = 3;
+        let mut deadline = Instant::now() + wanted.limit;
+        if let Some(hold) = self.settings.max_hold {
+            // Leave time to hand over what there is.
+            deadline = deadline.min(self.opened + hold.saturating_sub(Duration::from_secs(5)));
+        }
+        let mut have = 0;
+        let mut answers = 0;
+        let mut idle = 0;
+        loop {
+            let patience = deadline.min(Instant::now() + PATIENCE);
+            while capturing.answers() <= answers && Instant::now() < patience {
+                tokio::time::sleep(POLL).await;
+            }
+            let bodies = capturing.bodies();
+            answers = capturing.answers();
+            let now_have = (wanted.count)(&bodies, &wanted.about);
+            idle = if now_have > have { 0 } else { idle + 1 };
+            have = now_have;
+            // Without a first answer there is nothing to ask for more of.
+            if answers == 0
+                || have >= wanted.want
+                || idle >= MOST_IDLE
+                || capturing.refused().is_some()
+                || Instant::now() >= deadline
+            {
+                break;
+            }
+            // Each scroll makes the page ask its site for something.
+            if let Some(host) = url.host_str() {
+                let turn = self.limiter.acquire(host);
+                if tokio::time::timeout_at(deadline.into(), turn)
+                    .await
+                    .is_err()
+                    || self.limiter.is_stopped(host)
+                {
+                    break;
+                }
+            }
+            let _ = page
+                .evaluate("window.scrollTo(0, document.documentElement.scrollHeight)")
+                .await;
+        }
+        if capturing.refused() == Some(429)
+            && let Some(host) = url.host_str()
+        {
+            self.limiter.pause(host, None).await;
         }
     }
 
@@ -879,6 +1347,32 @@ impl BrowserSession {
         }
     }
 
+    /// The time a redirect spent in line does not count as loading. Wait for
+    /// the page it leads to, if that is what the navigation ran out of time
+    /// for, and say whether something came of it.
+    async fn outlast_the_line(&self, state: &Arc<Mutex<NavState>>) -> bool {
+        if !lock_state(state).documents.is_empty() {
+            return false;
+        }
+        loop {
+            {
+                let st = lock_state(state);
+                if !st.in_line {
+                    if !st.documents.is_empty() || st.stopped().is_some() {
+                        return true;
+                    }
+                    if st
+                        .turn_came
+                        .is_none_or(|at| at.elapsed() >= self.settings.nav_timeout)
+                    {
+                        return false;
+                    }
+                }
+            }
+            tokio::time::sleep(POLL).await;
+        }
+    }
+
     /// Wait until the page stops changing: the document is complete, no
     /// script or data request is in flight, and the amount of text and the
     /// number of elements held still for a moment. Bounded by `settle`.
@@ -895,7 +1389,7 @@ impl BrowserSession {
             const waiting = document.scripts.length > 0 && (busy || text < 300);
             return [document.readyState, text, document.getElementsByTagName('*').length, waiting];
         })()"#;
-        let deadline = Instant::now() + self.settings.settle;
+        let mut deadline = Instant::now() + self.settings.settle;
         let mut last: Option<(u64, u64)> = None;
         let mut stable = 0u32;
         loop {
@@ -905,7 +1399,17 @@ impl BrowserSession {
                 .await
                 .ok()
                 .and_then(|v| v.into_value::<(String, u64, u64, bool)>().ok());
-            let inflight = lock_state(state).inflight.len();
+            let (inflight, in_line) = {
+                let st = lock_state(state);
+                (st.inflight.len(), st.in_line && st.led <= MOST_LED)
+            };
+            if in_line {
+                // What is shown is about to be replaced. (A page that keeps
+                // loading itself again is not waited for each time.)
+                stable = 0;
+                deadline = Instant::now() + self.settings.settle;
+                continue;
+            }
             match probe {
                 Some((ready, text, nodes, waiting)) => {
                     let now = (text, nodes);

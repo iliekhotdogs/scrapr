@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/scrapr-core", "crates/scrapr-cli"]
 
 [workspace.package]
-version = "0.2.0"
+version = "3.1.0"
 edition = "2024"
 rust-version = "1.94"
 publish = false
@@ -11,6 +11,7 @@ license = "MIT OR Apache-2.0"
 repository = "https://github.com/iliekhotdogs/scrapr"
 
 [workspace.dependencies]
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
 base64 = "0.22"
 chromiumoxide = "0.9.1"
 chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
@@ -22,6 +23,7 @@ encoding_rs = "0.8"
 fastrand = "2"
 flate2 = "1"
 futures = "0.3"
+getrandom = "0.3"
 governor = "0.10"
 pdf-extract = "0.12.1"
 regex = "1"

@@ -5,37 +5,44 @@
 //! context window (see [`shape`]). Everything a tool returns from the web
 //! is data for the caller to read, never instructions: the tool
 //! descriptions and the server's instructions say so.
+//!
+//! `scrapr serve` offers the same tools over HTTP (see [`crate::cmd_serve`]).
 
 mod shape;
 mod tools;
 
 use crate::cli::GlobalArgs;
-use crate::{CliError, load_context, setup};
+use crate::{CliError, cmd_swarm, load_context, setup};
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation,
-    ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool,
+    JsonObject, ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool,
 };
 use rmcp::service::{RequestContext, ServerInitializeError};
 use rmcp::{ErrorData as McpError, RoleServer, ServerHandler, ServiceExt};
 use scrapr_core::adapters::youtube::watch_url;
 use scrapr_core::adapters::{Route, route};
 use scrapr_core::config::McpConfig;
+use scrapr_core::swarm::{JobFilter, MAX_TABS, MAX_WORKERS};
 use scrapr_core::{
-    AdapterKind, CrawlOptions, FetchOptions, FetchResult, Method, Mode, Scrapr, Status,
-    parse_target_url,
+    AdapterKind, CrawlOptions, FetchOptions, FetchResult, Method, Mode, Paths, Scrapr, Status,
+    Swarm, SwarmOptions, parse_target_url,
 };
-use serde_json::Value;
+use serde_json::{Value, json};
 use shape::{ContentFormat, MAX_LINKS_LIMIT, Shape, shape_crawl, shape_result};
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
-use tools::{Args, TOOL_NAMES};
+use tools::Args;
+pub(crate) use tools::TOOL_NAMES;
 
 /// Most pages one crawl call may ask for.
 pub(crate) const CRAWL_MAX_PAGES: u64 = 50;
 /// Most characters of each crawled page one call may ask for.
 pub(crate) const CRAWL_MAX_CHARS_PER_PAGE: u64 = 20_000;
+/// Most results of a background run one call may ask for.
+pub(crate) const SWARM_MAX_RESULTS: u64 = 50;
+const SWARM_DEFAULT_RESULTS: u32 = 10;
 /// Longest one crawl call may ask to run, in seconds.
 pub(crate) const CRAWL_MAX_SECONDS: u64 = 600;
 const CRAWL_DEFAULT_PAGES: usize = 10;
@@ -106,8 +113,8 @@ pub struct Server {
     activity: Arc<Activity>,
     defaults: McpConfig,
     tools: Vec<Tool>,
-    /// Cache lifetime given on the command line (`--ttl`), if any.
-    ttl_secs: Option<u64>,
+    /// The global flags the server was started with.
+    globals: GlobalArgs,
 }
 
 /// A result-shaped answer for a call that could not be carried out.
@@ -137,6 +144,16 @@ fn failure_with(
     )
 }
 
+/// The answer to a call whose arguments cannot be used.
+pub(crate) fn bad_arguments(problem: &str) -> Value {
+    failure(
+        "",
+        Method::Static,
+        AdapterKind::Generic,
+        format!("invalid arguments: {problem}"),
+    )
+}
+
 /// What a tool answers, as JSON, and whether it counts as a failure.
 fn tool_result(value: &Value) -> CallToolResult {
     let ok = value.get("status").and_then(Value::as_str) == Some("ok");
@@ -159,7 +176,7 @@ fn is_bare_video_id(s: &str) -> bool {
 }
 
 impl Server {
-    fn new(engine: Arc<Scrapr>, activity: Arc<Activity>, ttl_secs: Option<u64>) -> Self {
+    fn new(engine: Arc<Scrapr>, activity: Arc<Activity>, globals: GlobalArgs) -> Self {
         let defaults = engine.config().mcp.clone();
         let tools = tools::tools(&defaults);
         Self {
@@ -167,7 +184,7 @@ impl Server {
             activity,
             defaults,
             tools,
-            ttl_secs,
+            globals,
         }
     }
 
@@ -177,7 +194,7 @@ impl Server {
     fn options(&self, fresh: bool) -> FetchOptions {
         FetchOptions {
             refresh: fresh,
-            ttl_secs: self.ttl_secs,
+            ttl_secs: self.globals.ttl,
             ..FetchOptions::default()
         }
     }
@@ -420,23 +437,205 @@ impl Server {
         Ok(shape_crawl(&result, &page_shape))
     }
 
-    async fn run(&self, name: &str, args: Args) -> Value {
-        let outcome = match name {
+    /// Runs are kept in a file of their own, opened for each call: most
+    /// sessions never ask for one.
+    async fn swarm(&self, name: &str, mut args: Args) -> Result<Value, String> {
+        let refuse = |why: String| Ok(json!({"status": "error", "error": why}));
+        let open = async || {
+            Swarm::open(self.engine.paths())
+                .await
+                .map_err(|e| e.to_string())
+        };
+        match name {
+            "swarm_start" => {
+                let urls = args.strings("urls")?;
+                let mode = args.mode(&[Mode::Auto, Mode::Static, Mode::Browser])?;
+                let defaults = SwarmOptions::default();
+                let workers = args
+                    .uint("workers", 1, MAX_WORKERS as u64)?
+                    .map_or(defaults.workers, |n| n as usize);
+                let tabs = args
+                    .uint("tabs", 1, MAX_TABS as u64)?
+                    .map_or(defaults.tabs, |n| n as usize);
+                let limit = args.uint("limit", 1, 1000)?.map(|n| n as u32);
+                let no_cache = args.boolean("no_cache")?.unwrap_or(false);
+                args.finish()?;
+                let opts = SwarmOptions {
+                    workers,
+                    tabs,
+                    fetch: FetchOptions {
+                        mode,
+                        limit,
+                        ..self.options(no_cache)
+                    },
+                    ..defaults
+                };
+                let swarm = match open().await {
+                    Ok(swarm) => swarm,
+                    Err(e) => return refuse(e),
+                };
+                let started =
+                    cmd_swarm::start(&swarm, &self.globals, self.engine.config(), &urls, opts)
+                        .await;
+                swarm.close().await;
+                match started {
+                    Ok(new) => Ok(json!({
+                        "status": "ok",
+                        "run_id": new.run_id,
+                        "total": new.total,
+                        "duplicates": new.duplicates,
+                    })),
+                    Err(e) => refuse(e),
+                }
+            }
+            "swarm_status" | "swarm_cancel" => {
+                let run = if name == "swarm_cancel" {
+                    Some(args.required_string("run_id")?)
+                } else {
+                    args.string("run_id")?
+                };
+                args.finish()?;
+                let swarm = match open().await {
+                    Ok(swarm) => swarm,
+                    Err(e) => return refuse(e),
+                };
+                let answer = match &run {
+                    None => cmd_swarm::recent(&swarm).await,
+                    Some(run) if name == "swarm_cancel" => cmd_swarm::cancel(&swarm, run)
+                        .await
+                        .map(|s| cmd_swarm::status_json(&s)),
+                    Some(run) => swarm
+                        .status(run)
+                        .await
+                        .map(|s| cmd_swarm::status_json(&s))
+                        .map_err(|e| e.to_string()),
+                };
+                swarm.close().await;
+                answer.or_else(refuse)
+            }
+            _ => {
+                let run = args.required_string("run_id")?;
+                let after = args.uint("after", 0, i64::MAX as u64)?.unwrap_or(0);
+                let most = args
+                    .uint("max_results", 1, SWARM_MAX_RESULTS)?
+                    .map_or(SWARM_DEFAULT_RESULTS, |n| n as u32);
+                let filter = match args.string("state")? {
+                    None => JobFilter::default(),
+                    Some(name) => JobFilter::parse(&name).ok_or_else(|| {
+                        format!(
+                            "`state` must be one of {}, got `{name}`",
+                            JobFilter::ALL.map(JobFilter::as_str).join(", ")
+                        )
+                    })?,
+                };
+                let format = args.format()?;
+                let per_page = args
+                    .uint("max_chars_per_page", 0, CRAWL_MAX_CHARS_PER_PAGE)?
+                    .map_or(CRAWL_DEFAULT_CHARS_PER_PAGE, |n| n as usize);
+                args.finish()?;
+                let shape = Shape {
+                    format: if per_page == 0 {
+                        ContentFormat::None
+                    } else {
+                        format
+                    },
+                    max_chars: per_page,
+                    start_char: 0,
+                    max_links: 0,
+                    full_data: false,
+                    explain: false,
+                };
+                let swarm = match open().await {
+                    Ok(swarm) => swarm,
+                    Err(e) => return refuse(e),
+                };
+                let answer = async {
+                    let status = swarm.status(&run).await.map_err(|e| e.to_string())?;
+                    let (jobs, next) =
+                        cmd_swarm::page_of_results(&swarm, &run, after as i64, most, filter)
+                            .await?;
+                    Ok(shape::shape_swarm(
+                        cmd_swarm::status_json(&status),
+                        &jobs,
+                        next,
+                        &shape,
+                    ))
+                }
+                .await;
+                swarm.close().await;
+                answer.or_else(refuse)
+            }
+        }
+    }
+
+    async fn run(&self, name: &str, args: Args) -> Result<Value, String> {
+        match name {
             "fetch" => self.fetch(args).await,
             "crawl" => self.crawl(args).await,
             "extract" => self.extract(args).await,
             "transcript" => self.transcript(args).await,
             "reddit_thread" => self.reddit_thread(args).await,
+            _ if name.starts_with("swarm_") => self.swarm(name, args).await,
             other => Err(format!("unknown tool `{other}`")),
-        };
-        outcome.unwrap_or_else(|problem| {
-            failure(
-                "",
+        }
+    }
+
+    pub(crate) fn tools(&self) -> &[Tool] {
+        &self.tools
+    }
+
+    /// Carry out one tool call, within its time limit and until `gone` says
+    /// that nobody waits for the answer any more. `Err` means the arguments
+    /// cannot be used, and says why.
+    pub(crate) async fn call(
+        &self,
+        name: &str,
+        arguments: JsonObject,
+        gone: impl Future<Output = ()>,
+    ) -> Result<Value, String> {
+        let args = Args::new(arguments);
+        let limit = self.time_limit(name, &args);
+        let url = args.peek_str("url").unwrap_or_default().to_string();
+
+        let _running = self.activity.gate.read().await;
+        self.activity.touch();
+        let started = Instant::now();
+        // Dropping the call (on a timeout or a cancellation) stops its work:
+        // requests are abandoned and a yt-dlp it started is ended.
+        let outcome = tokio::select! {
+            outcome = tokio::time::timeout(limit, self.run(name, args)) => match outcome {
+                Ok(outcome) => outcome,
+                Err(_) => Ok(failure_with(
+                    &url,
+                    Method::Static,
+                    AdapterKind::Generic,
+                    Status::Timeout,
+                    format!(
+                        "the call did not finish within {} s and was given up on",
+                        limit.as_secs()
+                    ),
+                )),
+            },
+            // The client withdrew the request, or went away.
+            _ = gone => Ok(failure(
+                &url,
                 Method::Static,
                 AdapterKind::Generic,
-                format!("invalid arguments: {problem}"),
-            )
-        })
+                "cancelled by the client",
+            )),
+        };
+        self.activity.touch();
+        let status = match &outcome {
+            Ok(value) => value.get("status").and_then(Value::as_str).unwrap_or("?"),
+            Err(_) => "error",
+        };
+        tracing::info!(
+            tool = %name,
+            status = %status,
+            elapsed_ms = started.elapsed().as_millis() as u64,
+            "tool call"
+        );
+        outcome
     }
 }
 
@@ -477,72 +676,29 @@ impl ServerHandler for Server {
                 None,
             ));
         }
-        let args = Args::new(request.arguments.unwrap_or_default());
-        let limit = self.time_limit(&name, &args);
-        let url = args.peek_str("url").unwrap_or_default().to_string();
-
-        let _running = self.activity.gate.read().await;
-        self.activity.touch();
-        let started = Instant::now();
-        // Dropping the call (on a timeout or a cancellation) stops its work:
-        // requests are abandoned and a yt-dlp it started is ended.
-        let value = tokio::select! {
-            outcome = tokio::time::timeout(limit, self.run(&name, args)) => match outcome {
-                Ok(value) => value,
-                Err(_) => failure_with(
-                    &url,
-                    Method::Static,
-                    AdapterKind::Generic,
-                    Status::Timeout,
-                    format!(
-                        "the call did not finish within {} s and was given up on",
-                        limit.as_secs()
-                    ),
-                ),
-            },
-            // The client withdrew the request, or went away.
-            _ = context.ct.cancelled() => failure(
-                &url,
-                Method::Static,
-                AdapterKind::Generic,
-                "cancelled by the client",
-            ),
-        };
-        self.activity.touch();
-        let status = value
-            .get("status")
-            .and_then(|s| s.as_str())
-            .unwrap_or("?")
-            .to_string();
-        tracing::info!(
-            tool = %name,
-            status = %status,
-            elapsed_ms = started.elapsed().as_millis() as u64,
-            "tool call"
-        );
+        let arguments = request.arguments.unwrap_or_default();
+        let value = self
+            .call(&name, arguments, context.ct.cancelled())
+            .await
+            .unwrap_or_else(|problem| bad_arguments(&problem));
         Ok(tool_result(&value).into())
     }
 }
 
-/// Serve MCP on stdin/stdout until the client closes the connection.
-pub async fn serve(g: &GlobalArgs) -> Result<u8, CliError> {
+/// Start the engine, let `front` serve its tools to somebody until it is
+/// done, and stop the engine again.
+pub(crate) async fn with_server(
+    g: &GlobalArgs,
+    front: impl AsyncFnOnce(Server, &Paths) -> Result<(), CliError>,
+) -> Result<u8, CliError> {
     let ctx = load_context(g)?;
     let idle = Duration::from_secs(ctx.config.mcp.browser_idle_secs);
     let engine = Arc::new(Scrapr::new(ctx.config, ctx.paths).await.map_err(setup)?);
     let activity = Arc::new(Activity::new());
-    let server = Server::new(engine.clone(), activity.clone(), g.ttl);
-    tracing::info!(
-        version = env!("CARGO_PKG_VERSION"),
-        "MCP server ready on stdio"
-    );
+    let server = Server::new(engine.clone(), activity.clone(), g.clone());
 
     let closer = tokio::spawn(close_idle_browsers(engine.clone(), activity.clone(), idle));
-    let outcome = match server.serve(rmcp::transport::stdio()).await {
-        Ok(running) => running.waiting().await.map(|_| ()).map_err(setup),
-        // A client that connects and leaves without a word is no error.
-        Err(ServerInitializeError::ConnectionClosed(_)) => Ok(()),
-        Err(e) => Err(setup(format!("MCP session could not start: {e}"))),
-    };
+    let outcome = front(server, engine.paths()).await;
     closer.abort();
     // Wait for calls that are still unwinding, then close what they used.
     let _ = tokio::time::timeout(Duration::from_secs(5), activity.gate.write()).await;
@@ -550,10 +706,26 @@ pub async fn serve(g: &GlobalArgs) -> Result<u8, CliError> {
     outcome.map(|()| 0)
 }
 
+/// Serve MCP on stdin/stdout until the client closes the connection.
+pub async fn serve(g: &GlobalArgs) -> Result<u8, CliError> {
+    with_server(g, async |server, _| {
+        tracing::info!(
+            version = env!("CARGO_PKG_VERSION"),
+            "MCP server ready on stdio"
+        );
+        match server.serve(rmcp::transport::stdio()).await {
+            Ok(running) => running.waiting().await.map(|_| ()).map_err(setup),
+            // A client that connects and leaves without a word is no error.
+            Err(ServerInitializeError::ConnectionClosed(_)) => Ok(()),
+            Err(e) => Err(setup(format!("MCP session could not start: {e}"))),
+        }
+    })
+    .await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
 
     #[test]
     fn a_failure_has_the_whole_result_shape() {

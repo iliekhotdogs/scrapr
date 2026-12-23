@@ -1,7 +1,9 @@
 # scrapr for Hermes
 
-`scrapr mcp` is an MCP server on stdin/stdout. It gives Hermes five tools for
-reading the web: `fetch`, `crawl`, `extract`, `transcript` and `reddit_thread`.
+`scrapr mcp` is an MCP server on stdin/stdout. It gives Hermes nine tools for
+reading the web: `fetch`, `crawl`, `extract`, `transcript` and `reddit_thread`,
+and `swarm_start`, `swarm_status`, `swarm_results` and `swarm_cancel` for long
+lists of URLs.
 Every tool answers with one JSON object in the same shape the `scrapr` command
 line prints.
 
@@ -135,16 +137,28 @@ post URLs go through their adapters (for X see "Posts on X" below).
 
 #### Posts on X
 
-`fetch` on `x.com/<name>/status/<id>` (twitter.com addresses too) has two
+`fetch` on `x.com/<name>/status/<id>` (twitter.com addresses too) has three
 sources and says which one answered in `data.source`:
 
+- `tweet_detail`: only with a saved x.com login. The post and its replies, from
+  the answers x.com gives its own page while it is scrolled. `limit` says how
+  many replies to go for (default 40, at most 45 seconds).
 - `page`: the post's page, read in the browser. The post with its counts, and
   the replies that were on the page. `limit` caps the replies.
 - `embed`: X's public embed service, asked over plain HTTP when the page could
   not be read. The post's text, author and date. No counts, no media, no
   replies.
 
-On 2026-12-20 x.com answered scrapr's headless browser with HTTP 403 and no
+With `include_data: true`, each entry of `data.replies` has `id`, `parent_id`,
+`author`, `created_at`, `text`, `likes` and `views`; unknown values are null.
+`data.replies_error` is always there. It is null when nothing went wrong,
+otherwise `login_required` (no x.com login was used), `x_layout_changed`
+(x.com's data was missing or unknown to scrapr), `blocked` (HTTP 403 or 429) or
+`page_unread`. An `x_replies_partial:` warning means there are more replies than
+the result has. `data.reply_stats` has the replies to the post itself as
+`shown`, answers to other replies as `nested`, and X's own count as `total`.
+
+On 2026-12-22 x.com answered scrapr's headless browser with HTTP 403 and no
 page, so from this machine the answer is the `embed` one. Such a result is
 `ok` and carries two warnings: `x_page_unread:` (why the page was not read)
 and `x_embed_only:` (what is missing). Hermes should say so when the replies
@@ -237,6 +251,38 @@ turns the headless browser away even when logged in.
 
 A `comments_partial:` warning gives the number of comments Reddit left out of
 the answer ("load more comments"). They are counted, not fetched.
+
+### `swarm_start`, `swarm_status`, `swarm_results`, `swarm_cancel`
+
+For more URLs than a few `fetch` calls. `swarm_start` takes a list, answers
+with a `run_id` at once, and the pages are fetched in a process of its own that
+goes on when the session or Hermes ends.
+
+| Tool | Arguments |
+| --- | --- |
+| `swarm_start` | `urls` (1 to 10,000, required), `mode`, `workers` (default 16, at most 64), `tabs` (default 2, at most 4), `limit`, `no_cache` |
+| `swarm_status` | `run_id`; without it the latest runs are listed in `runs` |
+| `swarm_results` | `run_id` (required), `after`, `max_results` (default 10), `state` (default `finished`), `format`, `max_chars_per_page` (default 2000) |
+| `swarm_cancel` | `run_id` (required) |
+
+`state` of a run is `starting`, `running`, `done`, `paused`, `interrupted` or
+`cancelled`. `queued`, `running`, `ok`, `failed`, `paused` and `cancelled` count
+its URLs. For these tools `status: "ok"` only says that the question could be
+answered; how a page went is in its own `result.status`.
+
+A site that answers 403 or 429, shows a bot check or wants a login is left
+alone for the rest of the run and listed in `paused_sites` with the reason.
+Only the user can continue such a run, with `scrapr swarm resume <run_id>` in a
+terminal. Hermes should pass that on, not start the same list again. Posts on X
+read without a login are the exception: when x.com refuses its pages, the rest
+come from the embed service.
+
+A reason that ends in "only links and pages asked for as a visitor" means that
+the rest of that site's URLs went on.
+
+Pages come at about one per second and site, whatever `workers` says. Read
+results while the run goes on: `next_after`, when it is not null, is the
+`after` of the next call.
 
 ## The result
 
@@ -358,8 +404,9 @@ run.
 
 ## Limits and timing
 
-- One request per second per site by default, also inside a crawl. Calls to
-  the same site queue up behind that.
+- One request per second per site by default, also inside a crawl or a
+  background run, counted over all scrapr processes on the PC (0.4 and later).
+  Calls to the same site queue up behind that.
 - A tool call that has not finished after 240 s answers `timeout`
   (`[mcp] call_timeout_secs`). A crawl gets that on top of its `max_seconds`.
 - Hermes sends calls one at a time unless the entry sets
@@ -396,7 +443,7 @@ Tested here, by `cargo test -p scrapr-cli --test mcp`, with a client written
 for the purpose that starts the real `scrapr mcp` and speaks JSON-RPC to it
 over stdin and stdout, the way an MCP client does:
 
-- the handshake, the tool list, and calls to all five tools with the result
+- the handshake, the tool list, and calls to all nine tools with the result
   schema checked;
 - both session styles of the protocol: the `initialize` handshake (2024-11-05
   to 2025-11-25) and the 2026-07-28 style without one;
@@ -408,6 +455,8 @@ over stdin and stdout, the way an MCP client does:
   and a session saved by another scrapr process while the server runs is used
   without a restart (real Chrome; the server gives the profile up when idle
   and takes it again on the next call);
+- a background run: started, watched, read and cancelled through the tools,
+  and going on after the session that started it has ended;
 - a post on X, with a local server playing x.com and X's embed service: the
   page read in a real Chrome, the embed answer when the page is refused, and
   the refusal itself as an `isError` result.

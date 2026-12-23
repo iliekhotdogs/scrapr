@@ -8,6 +8,7 @@
 //! the content. Everything left out is said so in the result, and every
 //! limit can be lifted per call.
 
+use scrapr_core::swarm::JobRecord;
 use scrapr_core::{CrawlResult, FetchResult};
 use serde_json::{Map, Value, json};
 
@@ -267,6 +268,34 @@ pub fn shape_result(result: &FetchResult, shape: &Shape) -> Value {
         |e| json!({"status": "error", "error": format!("cannot serialize the result: {e}")}),
     );
     shape_value(v, shape)
+}
+
+/// Results of a background run, added to its status, each page fitted by
+/// `page_shape`.
+pub fn shape_swarm(
+    mut answer: Value,
+    jobs: &[JobRecord],
+    next_after: Option<i64>,
+    page_shape: &Shape,
+) -> Value {
+    let results: Vec<Value> = jobs
+        .iter()
+        .map(|job| {
+            let mut v = json!(job);
+            if let (Some(result), Some(obj)) = (&job.result, v.as_object_mut()) {
+                obj.insert("result".into(), shape_result(result, page_shape));
+            }
+            v
+        })
+        .collect();
+    if let Some(obj) = answer.as_object_mut() {
+        if !results.is_empty() {
+            obj.insert(NOTICE_KEY.to_string(), json!(NOTICE));
+        }
+        obj.insert("next_after".into(), json!(next_after));
+        obj.insert("results".into(), Value::Array(results));
+    }
+    answer
 }
 
 /// The JSON of a crawl, with every page fitted by `page_shape`.

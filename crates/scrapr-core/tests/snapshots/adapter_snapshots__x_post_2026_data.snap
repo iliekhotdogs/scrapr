@@ -35,11 +35,13 @@ expression: summary(&r)
     },
     "replies": [
       {
+        "author": "harbour_office",
         "author_handle": "harbour_office",
         "author_name": "Harbour Office",
         "created_at": "2024-12-14T18:27:41Z",
         "id": "1867999918551991383",
         "lang": "en",
+        "likes": 240,
         "media": [],
         "metrics": {
           "bookmarks": 5,
@@ -48,17 +50,21 @@ expression: summary(&r)
           "reposts": 12,
           "views": 18044
         },
+        "parent_id": null,
         "quoted_text": null,
         "text": "Glad it helps. The January file goes up next week.",
         "time_text": "Dec 14, 2024",
-        "url": "https://x.com/harbour_office/status/1867999918551991383"
+        "url": "https://x.com/harbour_office/status/1867999918551991383",
+        "views": 18044
       },
       {
+        "author": "kelp_and_code",
         "author_handle": "kelp_and_code",
         "author_name": "Kelp & Code",
         "created_at": "2024-12-14T19:40:09Z",
         "id": "1868018155385784494",
         "lang": null,
+        "likes": 1,
         "media": [
           {
             "alt": null,
@@ -73,17 +79,21 @@ expression: summary(&r)
           "reposts": 0,
           "views": 902
         },
+        "parent_id": null,
         "quoted_text": null,
         "text": "",
         "time_text": "Dec 14, 2024",
-        "url": "https://x.com/kelp_and_code/status/1868018155385784494"
+        "url": "https://x.com/kelp_and_code/status/1868018155385784494",
+        "views": 902
       },
       {
+        "author": "marea_baja",
         "author_handle": "marea_baja",
         "author_name": "Marea Baja",
         "created_at": "2024-12-15T07:03:55Z",
         "id": "1868190230901689605",
         "lang": "es",
+        "likes": 31,
         "media": [],
         "metrics": {
           "bookmarks": 1,
@@ -92,13 +102,17 @@ expression: summary(&r)
           "reposts": 2,
           "views": 1260
         },
+        "parent_id": null,
         "quoted_text": null,
         "text": "¿Hay planes de publicar también los datos históricos?",
         "time_text": "Dec 15, 2024",
-        "url": "https://x.com/marea_baja/status/1868190230901689605"
+        "url": "https://x.com/marea_baja/status/1868190230901689605",
+        "views": 1260
       }
     ],
+    "replies_error": null,
     "reply_stats": {
+      "nested": 0,
       "shown": 3,
       "total": 42
     },

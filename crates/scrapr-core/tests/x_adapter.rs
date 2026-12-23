@@ -10,9 +10,10 @@
 mod common;
 
 use common::{browser_slot, fixture, test_config};
+use scrapr_core::swarm::JobFilter;
 use scrapr_core::{
-    AdapterKind, Config, FetchOptions, LoginState, Method, Mode, Paths, Scrapr, Status, profile,
-    resolve_site,
+    AdapterKind, Config, FetchOptions, LoginState, Method, Mode, Paths, Scrapr, Status, Swarm,
+    SwarmOptions, profile, resolve_site,
 };
 use tempfile::TempDir;
 use wiremock::matchers::{header_regex, path, query_param};
@@ -527,6 +528,7 @@ async fn a_cookie_file_session_gets_the_post() {
     assert_eq!(r.status, Status::Ok, "{:?}", r.error);
     assert_eq!(r.data["logged_in"], false);
     assert!(has_warning(&r, "x_session_unused:"), "{:?}", r.warnings);
+    assert_eq!(r.data["replies_error"], "login_required");
     engine.shutdown().await;
 
     // A cookie file whose session the site no longer accepts: the wall
@@ -811,6 +813,455 @@ async fn a_layout_the_parser_does_not_know_is_read_like_any_page() {
     engine.shutdown().await;
 }
 
+// ---- replies, from the answers the page gets for itself --------------------
+
+const TWEET_DETAIL: &str = "/i/api/graphql/AbCdEf/TweetDetail";
+
+/// The logged-in page as an application: it asks for the conversation when
+/// it loads and for more of it whenever it is scrolled to its end, three
+/// times at most. What it shows are the three replies of the fixture.
+fn app_page() -> String {
+    let script = format!(
+        r#"<div id="more" style="height:3000px"></div><script>
+        let asked = 0, busy = false;
+        async function load() {{
+            if (busy || asked >= 3) return;
+            busy = true; asked += 1;
+            try {{ await (await fetch('{TWEET_DETAIL}?page=' + asked)).text(); }} catch (e) {{}}
+            document.getElementById('more').style.height = (3000 + asked * 2000) + 'px';
+            busy = false;
+        }}
+        addEventListener('scroll', () => {{
+            const end = document.documentElement.scrollHeight - innerHeight - 100;
+            if (scrollY >= end) load();
+        }});
+        load();
+        </script></body>"#
+    );
+    member_page().replace("</body>", &script)
+}
+
+/// A server with `app_page` for the post and `answers` (status, body) for
+/// its requests, and an engine with a session from a cookie file.
+async fn conversation(answers: &[(u16, String)]) -> (MockServer, TempDir, Scrapr) {
+    let server = MockServer::start().await;
+    Mock::given(path(POST_PATH))
+        .respond_with(html(app_page()))
+        .mount(&server)
+        .await;
+    for (i, (status, body)) in answers.iter().enumerate() {
+        Mock::given(path(TWEET_DETAIL))
+            .and(query_param("page", (i + 1).to_string()))
+            .respond_with(
+                ResponseTemplate::new(*status)
+                    .set_body_raw(body.clone(), "application/json; charset=utf-8"),
+            )
+            .mount(&server)
+            .await;
+    }
+    mount_embed(&server).await;
+    let home = tempfile::tempdir().unwrap();
+    let cookies = home.path().join("cookies.txt");
+    std::fs::write(
+        &cookies,
+        "# Netscape HTTP Cookie File\n\
+         127.0.0.1\tFALSE\t/\tFALSE\t4102444800\tauth_token\tSECRET-SESSION\n",
+    )
+    .unwrap();
+    let mut cfg = config_for(&server);
+    cfg.cookie_file = Some(cookies);
+    let engine = engine_at(&home, cfg).await;
+    (server, home, engine)
+}
+
+fn reply_ids(r: &scrapr_core::FetchResult) -> Vec<&str> {
+    let replies = r.data["replies"].as_array().expect("replies");
+    replies.iter().map(|p| p["id"].as_str().unwrap()).collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_logged_in_page_gives_all_its_replies() {
+    let Some(_slot) = browser_slot().await else {
+        return;
+    };
+    let answers = [
+        (200, fixture("x/tweet_detail_1.json")),
+        (200, fixture("x/tweet_detail_2.json")),
+        (200, fixture("x/tweet_detail_2.json")),
+    ];
+    let (server, _home, engine) = conversation(&answers).await;
+    let r = engine.fetch(POST_URL, &opts()).await;
+    assert_eq!(r.status, Status::Ok, "{:?}", r.error);
+    assert_eq!(r.data["source"], "tweet_detail");
+    assert_eq!(r.data["replies_error"], serde_json::Value::Null);
+    assert_eq!(r.viewed_as, scrapr_core::ViewedAs::LoggedIn);
+    assert_eq!(
+        reply_ids(&r),
+        [
+            "1868001000000000001",
+            "1868001000000000002",
+            "1868001000000000003",
+            "1868001000000000004",
+            "1868001000000000005",
+        ]
+    );
+    let nested = &r.data["replies"][1];
+    assert_eq!(nested["parent_id"], "1868001000000000001");
+    assert_eq!(nested["author"], "ada_example");
+    assert_eq!(nested["text"], "Next week.");
+    assert_eq!(nested["likes"], 4);
+    assert_eq!(nested["views"], 310);
+    assert_eq!(nested["created_at"], "2024-12-14T18:37:03Z");
+    // Not in the data, so not made up.
+    assert_eq!(r.data["replies"][2]["views"], serde_json::Value::Null);
+    assert!(!has_warning(&r, "x_replies_partial"), "{:?}", r.warnings);
+    assert!(!has_warning(&r, "x_layout_changed"), "{:?}", r.warnings);
+    let whole = serde_json::to_string(&r).unwrap();
+    for never in ["BUY-NOW-MARKER", "UNRELATED-MARKER", "SECRET-SESSION"] {
+        assert!(!whole.contains(never), "{never}");
+    }
+
+    // A limit that the first answer meets: nothing more is asked for.
+    let before = asked(&server, TWEET_DETAIL).await;
+    let two = FetchOptions {
+        limit: Some(2),
+        ..opts()
+    };
+    let r = engine.fetch(POST_URL, &two).await;
+    assert_eq!(reply_ids(&r).len(), 2);
+    assert!(has_warning(&r, "x_replies_partial:"), "{:?}", r.warnings);
+    assert_eq!(asked(&server, TWEET_DETAIL).await, before + 1);
+    // An answer to a reply is not one of the replies X counts.
+    let four = FetchOptions {
+        limit: Some(4),
+        ..opts()
+    };
+    let r = engine.fetch(POST_URL, &four).await;
+    assert_eq!(reply_ids(&r).len(), 4);
+    let stats = serde_json::json!({"shown": 3, "nested": 1, "total": 4});
+    assert_eq!(r.data["reply_stats"], stats);
+    assert!(
+        r.warnings
+            .iter()
+            .any(|w| w == "x_replies_partial: 3 of 4 replies are included, plus 1 nested"),
+        "{:?}",
+        r.warnings
+    );
+    engine.shutdown().await;
+}
+
+/// Carry out a swarm run in this process, one browser tab at a time.
+async fn swarm_run(home: &TempDir, config: Config, urls: &[&str]) -> (Swarm, String) {
+    swarm_run_of(home, config, urls, 1).await
+}
+
+async fn swarm_run_of(
+    home: &TempDir,
+    config: Config,
+    urls: &[&str],
+    attempts: u32,
+) -> (Swarm, String) {
+    let swarm = Swarm::open(&Paths::with_home(home.path())).await.unwrap();
+    let options = SwarmOptions {
+        tabs: 1,
+        attempts,
+        fetch: opts(),
+        ..SwarmOptions::default()
+    };
+    let urls: Vec<String> = urls.iter().map(|u| u.to_string()).collect();
+    let mut config = config;
+    config.rate_limit.default_rps = 50.0;
+    let run = swarm.create(&config, &urls, &options).await.unwrap().run_id;
+    swarm.work(&run, config, None).await.unwrap();
+    (swarm, run)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_swarm_run_with_a_login_stops_when_x_refuses() {
+    let Some(_slot) = browser_slot().await else {
+        return;
+    };
+    let answers = [
+        (200, fixture("x/tweet_detail_1.json")),
+        (429, String::new()),
+    ];
+    let (server, home, engine) = conversation(&answers).await;
+    let config = engine.config().clone();
+    engine.shutdown().await;
+    let (swarm, run) = swarm_run(&home, config, &[POST_URL, OTHER_URL, THIRD_URL]).await;
+    let status = swarm.status(&run).await.unwrap();
+    assert_eq!((status.state.as_str(), status.paused), ("paused", 3));
+    assert_eq!(status.paused_sites[0].site, "x.com");
+    assert_eq!(status.paused_sites[0].reason, "blocked (HTTP 429)");
+    assert_eq!(asked(&server, TWEET_DETAIL).await, 2);
+    assert_eq!(asked(&server, OTHER_PATH).await, 0, "not asked for more");
+    // What there was is kept, and marked as not all.
+    let jobs = swarm.results(&run, 0, 9, JobFilter::Paused).await.unwrap();
+    let kept = jobs[0].result.as_ref().unwrap();
+    assert_eq!(kept.data["replies_error"], "blocked");
+    assert_eq!(reply_ids(kept).len(), 3);
+    swarm.close().await;
+}
+
+/// Pages that say what they are and hold no post.
+async fn mount_words(server: &MockServer, at: &str, words: &str) {
+    let page = format!("<html><body><main><p>{words}</p></main></body></html>");
+    Mock::given(path(at))
+        .respond_with(html(page))
+        .mount(server)
+        .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn one_post_for_accounts_only_does_not_stop_a_swarm_run_but_a_login_page_does() {
+    let Some(_slot) = browser_slot().await else {
+        return;
+    };
+    let (server, home, engine) = conversation(&[]).await;
+    let config = engine.config().clone();
+    engine.shutdown().await;
+    mount_words(&server, OTHER_PATH, "Age-restricted adult content.").await;
+    let third = THIRD_URL.trim_start_matches("https://x.com");
+    Mock::given(path(third))
+        .respond_with(ResponseTemplate::new(302).insert_header("location", "/i/flow/login"))
+        .mount(&server)
+        .await;
+    mount_words(&server, "/i/flow/login", "Log in to X").await;
+
+    let (swarm, run) = swarm_run(&home, config.clone(), &[OTHER_URL, POST_URL]).await;
+    let status = swarm.status(&run).await.unwrap();
+    assert_eq!(status.state, "done", "{status:?}");
+    assert_eq!((status.ok, status.failed), (1, 1), "{status:?}");
+    swarm.close().await;
+
+    let (swarm, run) = swarm_run(&home, config.clone(), &[THIRD_URL, OTHER_URL]).await;
+    let status = swarm.status(&run).await.unwrap();
+    assert_eq!((status.state.as_str(), status.paused), ("paused", 2));
+    assert_eq!(status.paused_sites[0].reason, "login_required");
+    swarm.close().await;
+
+    // Nor does a bot check let any post through.
+    Mock::given(path(OTHER_PATH))
+        .respond_with(html(
+            "<html><head><title>Just a moment...</title></head><body>Verify you are human by \
+             completing the action below.</body></html>",
+        ))
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    let (swarm, run) = swarm_run(&home, config, &[OTHER_URL, POST_URL]).await;
+    let status = swarm.status(&run).await.unwrap();
+    assert_eq!((status.state.as_str(), status.paused), ("paused", 2));
+    assert_eq!(status.paused_sites[0].reason, "blocked");
+    swarm.close().await;
+
+    // Visitors get what the embed service has, and x.com is left alone.
+    let visitor = tempfile::tempdir().unwrap();
+    let before = asked(&server, POST_PATH).await;
+    let (swarm, run) = swarm_run(&visitor, config_for(&server), &[OTHER_URL, POST_URL]).await;
+    let status = swarm.status(&run).await.unwrap();
+    assert_eq!((status.state.as_str(), status.ok), ("done", 1));
+    assert_eq!(asked(&server, POST_PATH).await, before);
+    swarm.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_swarm_run_with_a_login_asks_for_a_broken_page_again() {
+    let Some(_slot) = browser_slot().await else {
+        return;
+    };
+    let (server, home, engine) = conversation(&[(200, fixture("x/tweet_detail_1.json"))]).await;
+    let config = engine.config().clone();
+    engine.shutdown().await;
+    let page = "<html><body><main><p>Something went wrong. Try reloading.</p></main></body></html>";
+    Mock::given(path(POST_PATH))
+        .respond_with(html(page))
+        .up_to_n_times(1)
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    // With no tries left, what the embed service has is better than nothing.
+    let (swarm, run) = swarm_run_of(&home, config.clone(), &[POST_URL], 1).await;
+    let jobs = swarm.results(&run, 0, 9, JobFilter::Ok).await.unwrap();
+    assert_eq!(jobs[0].result.as_ref().unwrap().data["source"], "embed");
+    swarm.close().await;
+    assert_eq!(asked(&server, POST_PATH).await, 1);
+
+    Mock::given(path(POST_PATH))
+        .respond_with(html(page))
+        .up_to_n_times(1)
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    let (swarm, run) = swarm_run_of(&home, config, &[POST_URL], 2).await;
+    let jobs = swarm.results(&run, 0, 9, JobFilter::Ok).await.unwrap();
+    let source = &jobs[0].result.as_ref().unwrap().data["source"];
+    assert_eq!(source, "tweet_detail");
+    assert_eq!(asked(&server, POST_PATH).await, 3);
+    swarm.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_swarm_run_does_not_try_again_when_the_embed_service_says_to_slow_down() {
+    let Some(_slot) = browser_slot().await else {
+        return;
+    };
+    let (server, home, engine) = conversation(&[]).await;
+    let config = engine.config().clone();
+    engine.shutdown().await;
+    Mock::given(path(EMBED_PATH))
+        .respond_with(ResponseTemplate::new(429))
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    for page in [POST_PATH, OTHER_PATH] {
+        Mock::given(path(page))
+            .respond_with(ResponseTemplate::new(503))
+            .with_priority(1)
+            .mount(&server)
+            .await;
+    }
+    let (swarm, run) = swarm_run_of(&home, config, &[POST_URL, OTHER_URL], 3).await;
+    let status = swarm.status(&run).await.unwrap();
+    assert_eq!((status.state.as_str(), status.paused), ("paused", 2));
+    assert_eq!(asked(&server, EMBED_PATH).await, 1);
+    swarm.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_swarm_run_without_a_login_goes_on_with_the_embed_service() {
+    let Some(_slot) = browser_slot().await else {
+        return;
+    };
+    let server = MockServer::start().await;
+    for page in [POST_PATH, OTHER_PATH] {
+        Mock::given(path(page))
+            .respond_with(ResponseTemplate::new(403))
+            .mount(&server)
+            .await;
+    }
+    mount_embed(&server).await;
+    let home = tempfile::tempdir().unwrap();
+    // One post that does not exist says nothing about the other.
+    let (swarm, run) = swarm_run(&home, config_for(&server), &[OTHER_URL, POST_URL]).await;
+    let status = swarm.status(&run).await.unwrap();
+    assert_eq!(status.state, "done", "{status:?}");
+    assert_eq!((status.ok, status.failed), (1, 1));
+    let pages = asked(&server, OTHER_PATH).await + asked(&server, POST_PATH).await;
+    assert_eq!(pages, 1, "one refusal is enough");
+    swarm.close().await;
+
+    // What fails for a moment at the embed service is asked for again.
+    Mock::given(path(EMBED_PATH))
+        .respond_with(ResponseTemplate::new(503))
+        .up_to_n_times(1)
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    let before = asked(&server, EMBED_PATH).await;
+    let (swarm, run) = swarm_run_of(&home, config_for(&server), &[POST_URL], 2).await;
+    let status = swarm.status(&run).await.unwrap();
+    assert_eq!((status.state.as_str(), status.ok), ("done", 1));
+    assert_eq!(asked(&server, EMBED_PATH).await, before + 2);
+    swarm.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_refusal_half_way_keeps_what_there_is() {
+    let Some(_slot) = browser_slot().await else {
+        return;
+    };
+    let answers = [
+        (200, fixture("x/tweet_detail_1.json")),
+        (429, String::new()),
+    ];
+    let (server, _home, engine) = conversation(&answers).await;
+    let r = engine.fetch(POST_URL, &opts()).await;
+    assert_eq!(r.status, Status::Ok, "{:?}", r.error);
+    assert_eq!(reply_ids(&r).len(), 3);
+    assert_eq!(r.data["replies_error"], "blocked");
+    assert!(has_warning(&r, "x_replies_partial:"), "{:?}", r.warnings);
+    assert!(has_warning(&r, "x_replies_refused:"), "{:?}", r.warnings);
+    assert_eq!(asked(&server, TWEET_DETAIL).await, 2, "no third try");
+    engine.shutdown().await;
+
+    // It is kept for no longer than x.com is left alone.
+    let mut config = engine.config().clone();
+    config.cache.enabled = true;
+    let home = tempfile::tempdir().unwrap();
+    let engine = engine_at(&home, config).await;
+    let r = engine.fetch(POST_URL, &FetchOptions::default()).await;
+    assert_eq!(r.data["replies_error"], "blocked");
+    let r = engine.fetch(POST_URL, &FetchOptions::default()).await;
+    assert!(r.cached);
+    engine.shutdown().await;
+    let file = home.path().join("cache.db");
+    let cache =
+        sqlx::SqlitePool::connect_with(sqlx::sqlite::SqliteConnectOptions::new().filename(file))
+            .await
+            .unwrap();
+    let (kept_for,): (i64,) = sqlx::query_as("SELECT max(expires_at - stored_at) FROM cache")
+        .fetch_one(&cache)
+        .await
+        .unwrap();
+    assert_eq!(kept_for, 600);
+    cache.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_page_that_is_refused_its_posts_is_blocked() {
+    let Some(_slot) = browser_slot().await else {
+        return;
+    };
+    let (server, _home, engine) = conversation(&[(403, String::new())]).await;
+    let r = engine.fetch(POST_URL, &page_only()).await;
+    assert_eq!(r.status, Status::Blocked, "{:?}", r.error);
+    assert_eq!(r.http_status, Some(403));
+    assert_eq!(asked(&server, TWEET_DETAIL).await, 1);
+    // By default the embed service stands in for the post, and the answer
+    // says what became of the replies. The page is not asked again.
+    let r = engine.fetch(POST_URL, &opts()).await;
+    assert_eq!(r.status, Status::Ok, "{:?}", r.error);
+    assert_eq!(r.data["source"], "embed");
+    assert_eq!(r.data["replies_error"], "blocked");
+    assert!(has_warning(&r, "x_page_unread:"), "{:?}", r.warnings);
+    assert_eq!(asked(&server, TWEET_DETAIL).await, 1);
+    engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_changed_form_of_the_data_is_said_and_not_an_empty_list() {
+    let Some(_slot) = browser_slot().await else {
+        return;
+    };
+    let answers = vec![(200, fixture("x/tweet_detail_changed.json")); 3];
+    let (server, _home, engine) = conversation(&answers).await;
+    // What the page shows is still read.
+    let r = engine.fetch(POST_URL, &opts()).await;
+    assert_eq!(r.status, Status::Ok, "{:?}", r.error);
+    assert_eq!(r.data["source"], "page");
+    assert_eq!(r.data["replies_error"], "x_layout_changed");
+    assert!(has_warning(&r, "x_layout_changed:"), "{:?}", r.warnings);
+    assert_eq!(reply_ids(&r).len(), 3);
+    assert_eq!(r.data["replies"][0]["parent_id"], serde_json::Value::Null);
+
+    // When it shows none of the replies it counts, there is no list.
+    let page = app_page();
+    let first_end = page.find("</article>").unwrap() + "</article>".len();
+    let last_end = page.rfind("</article>").unwrap() + "</article>".len();
+    let alone = format!("{}{}", &page[..first_end], &page[last_end..])
+        .replace("1867998500877242593", "1868000000000000001");
+    Mock::given(path(OTHER_PATH))
+        .respond_with(html(alone))
+        .mount(&server)
+        .await;
+    let r = engine.fetch(OTHER_URL, &opts()).await;
+    assert_eq!(r.status, Status::Ok, "{:?}", r.error);
+    assert_eq!(r.data["replies"], serde_json::Value::Null);
+    assert_eq!(r.data["replies_error"], "x_layout_changed");
+    engine.shutdown().await;
+}
+
 // ---- the embed service alone: no browser needed ---------------------------
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -926,6 +1377,7 @@ async fn plain_http_mode_asks_only_the_embed_service() {
     assert_eq!(r.warnings.len(), 1, "{:?}", r.warnings);
     assert!(has_warning(&r, "x_embed_only:"), "{:?}", r.warnings);
     assert!(!r.cached);
+    assert_eq!(r.data["replies_error"], "page_unread");
     // And so it is kept like any other result.
     let again = engine.fetch(POST_URL, &cached_static).await;
     assert!(again.cached);

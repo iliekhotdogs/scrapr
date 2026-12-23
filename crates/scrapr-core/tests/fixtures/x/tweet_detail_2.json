@@ -1,0 +1,242 @@
+{
+ "data": {
+  "threaded_conversation_with_injections_v2": {
+   "id": "x",
+   "instructions": [
+    {
+     "__typename": "TimelineClearCache"
+    },
+    {
+     "__typename": "TimelineAddEntries",
+     "entries": [
+      {
+       "entry_id": "conversationthread-1868001000000000003",
+       "content": {
+        "__typename": "TimelineTimelineModule",
+        "display_type": "VerticalConversation",
+        "items": [
+         {
+          "entry_id": "conversationthread-1868001000000000003-tweet-1868001000000000003",
+          "item": {
+           "__typename": "TimelineTimelineItem",
+           "itemContent": {
+            "__typename": "TimelineTweet",
+            "tweet_results": {
+             "rest_id": "1868001000000000003",
+             "result": {
+              "__typename": "Tweet",
+              "rest_id": "1868001000000000003",
+              "core": {
+               "user_results": {
+                "result": {
+                 "__typename": "User",
+                 "core": {
+                  "name": "Cy",
+                  "screen_name": "cy_sails"
+                 },
+                 "rest_id": "9000003"
+                }
+               }
+              },
+              "counts": {
+               "bookmark_count": 0,
+               "favorite_count": 0,
+               "quote_count": 0,
+               "reply_count": 0,
+               "retweet_count": 0
+              },
+              "details": {
+               "created_at_ms": 1734201723000,
+               "display_text_range": [
+                13,
+                58
+               ],
+               "full_text": "@ada_example Worth reading next to https://t.co/ChArT00001"
+              },
+              "legacy": {
+               "lang": "en"
+              },
+              "media_entities2": [],
+              "url_entities": [
+               {
+                "url": "https://t.co/ChArT00001",
+                "expanded_url": "https://charts.example.net/north?sheet=4",
+                "display_url": "charts.example.net/north?sheet=4"
+               }
+              ],
+              "mention_entities": [],
+              "reply_to_results": {
+               "__typename": "TweetResults",
+               "rest_id": "1867998500877242593"
+              }
+             }
+            }
+           }
+          }
+         }
+        ]
+       }
+      },
+      {
+       "entry_id": "conversationthread-1868001000000000004",
+       "content": {
+        "__typename": "TimelineTimelineModule",
+        "display_type": "VerticalConversation",
+        "items": [
+         {
+          "entry_id": "conversationthread-1868001000000000004-tweet-1868001000000000004",
+          "item": {
+           "__typename": "TimelineTimelineItem",
+           "itemContent": {
+            "__typename": "TimelineTweet",
+            "tweet_results": {
+             "rest_id": "1868001000000000004",
+             "result": {
+              "__typename": "TweetWithVisibilityResults",
+              "tweet": {
+               "__typename": "Tweet",
+               "rest_id": "1868001000000000004",
+               "core": {
+                "user_results": {
+                 "result": {
+                  "__typename": "User",
+                  "core": {
+                   "name": "Dee",
+                   "screen_name": "dee_dredge"
+                  },
+                  "rest_id": "9000004"
+                 }
+                }
+               },
+               "counts": {
+                "bookmark_count": 0,
+                "favorite_count": 2,
+                "quote_count": 0,
+                "reply_count": 0,
+                "retweet_count": 0
+               },
+               "details": {
+                "created_at_ms": 1734202023000,
+                "display_text_range": [
+                 13,
+                 21
+                ],
+                "full_text": "@ada_example Finally!"
+               },
+               "legacy": {
+                "lang": "en"
+               },
+               "media_entities2": [],
+               "url_entities": [],
+               "mention_entities": [],
+               "reply_to_results": {
+                "__typename": "TweetResults",
+                "rest_id": "1867998500877242593"
+               },
+               "views": {
+                "count": "55"
+               }
+              },
+              "rest_id": "1868001000000000004"
+             }
+            }
+           }
+          }
+         }
+        ]
+       }
+      },
+      {
+       "entry_id": "tweet-1868001000000000009",
+       "content": {
+        "__typename": "TimelineTimelineItem",
+        "itemContent": {
+         "tweet_results": {
+          "result": {
+           "__typename": "TweetTombstone",
+           "tombstone": {
+            "text": {
+             "text": "This Post is from an account you blocked."
+            }
+           }
+          }
+         }
+        }
+       }
+      },
+      {
+       "entry_id": "conversationthread-1868001000000000005",
+       "content": {
+        "__typename": "TimelineTimelineModule",
+        "display_type": "VerticalConversation",
+        "items": [
+         {
+          "entry_id": "conversationthread-1868001000000000005-tweet-1868001000000000005",
+          "item": {
+           "__typename": "TimelineTimelineItem",
+           "itemContent": {
+            "__typename": "TimelineTweet",
+            "tweet_results": {
+             "rest_id": "1868001000000000005",
+             "result": {
+              "__typename": "Tweet",
+              "rest_id": "1868001000000000005",
+              "core": {
+               "user_results": {
+                "result": {
+                 "__typename": "User",
+                 "core": {
+                  "name": "Eli",
+                  "screen_name": "eli_float"
+                 },
+                 "rest_id": "9000005"
+                }
+               }
+              },
+              "counts": {
+               "bookmark_count": 0,
+               "favorite_count": 1,
+               "quote_count": 0,
+               "reply_count": 0,
+               "retweet_count": 0
+              },
+              "details": {
+               "created_at_ms": 1734202323000,
+               "display_text_range": [
+                13,
+                13
+               ],
+               "full_text": "@ada_example "
+              },
+              "legacy": {
+               "lang": "qme"
+              },
+              "media_entities2": [
+               {
+                "type": "video",
+                "media_url_https": "https://pbs.twimg.com/ext_tw_video_thumb/1/pu/img/thumb.jpg"
+               }
+              ],
+              "url_entities": [],
+              "mention_entities": [],
+              "reply_to_results": {
+               "__typename": "TweetResults",
+               "rest_id": "1867998500877242593"
+              },
+              "views": {
+               "count": "41"
+              }
+             }
+            }
+           }
+          }
+         }
+        ]
+       }
+      }
+     ]
+    }
+   ]
+  }
+ }
+}

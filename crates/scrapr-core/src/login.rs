@@ -222,7 +222,7 @@ pub(crate) fn is_member_site(host: &str) -> bool {
 }
 
 /// The session cookie names scrapr knows for the site `domain`.
-fn session_cookie_names(domain: &str) -> Vec<String> {
+pub(crate) fn session_cookie_names(domain: &str) -> Vec<String> {
     resolve_site(domain)
         .map(|s| s.session_cookies)
         .unwrap_or_default()

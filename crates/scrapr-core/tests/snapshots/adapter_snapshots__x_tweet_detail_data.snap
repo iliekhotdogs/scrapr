@@ -1,0 +1,213 @@
+---
+source: crates/scrapr-core/tests/adapter_snapshots.rs
+expression: summary(&r)
+---
+{
+  "canonical_url": "https://x.com/ada_example/status/1867998500877242593",
+  "data": {
+    "context": [],
+    "kind": "post",
+    "logged_in": true,
+    "post": {
+      "author_handle": "ada_example",
+      "author_name": "Ada Example 🌊",
+      "created_at": "2024-12-14T18:22:03Z",
+      "id": "1867998500877242593",
+      "lang": "en",
+      "media": [
+        {
+          "alt": "A table of high and low water times",
+          "kind": "image",
+          "url": "https://pbs.twimg.com/media/TideTable01.jpg"
+        }
+      ],
+      "metrics": {
+        "bookmarks": 61,
+        "likes": 1204,
+        "replies": 4,
+        "reposts": 88,
+        "views": 48211
+      },
+      "quoted_text": null,
+      "text": "The tide tables for the harbour are finally machine readable.\n\nTwo years of asking, one afternoon of parsing. Notes: example.org/tide-notes… (thanks @harbour_office) #opendata",
+      "time_text": null,
+      "url": "https://x.com/ada_example/status/1867998500877242593"
+    },
+    "replies": [
+      {
+        "author": "bo_reader",
+        "author_handle": "bo_reader",
+        "author_name": "Bo",
+        "created_at": "2024-12-14T18:32:03Z",
+        "id": "1868001000000000001",
+        "lang": "en",
+        "likes": 12,
+        "media": [],
+        "metrics": {
+          "bookmarks": 0,
+          "likes": 12,
+          "replies": 1,
+          "reposts": 0,
+          "views": 903
+        },
+        "parent_id": "1867998500877242593",
+        "quoted_text": null,
+        "text": "Does it cover January too? > asking for a boat",
+        "time_text": null,
+        "url": "https://x.com/bo_reader/status/1868001000000000001",
+        "views": 903
+      },
+      {
+        "author": "ada_example",
+        "author_handle": "ada_example",
+        "author_name": "Ada Example 🌊",
+        "created_at": "2024-12-14T18:37:03Z",
+        "id": "1868001000000000002",
+        "lang": "en",
+        "likes": 4,
+        "media": [],
+        "metrics": {
+          "bookmarks": 0,
+          "likes": 4,
+          "replies": 0,
+          "reposts": 0,
+          "views": 310
+        },
+        "parent_id": "1868001000000000001",
+        "quoted_text": null,
+        "text": "Next week.",
+        "time_text": null,
+        "url": "https://x.com/ada_example/status/1868001000000000002",
+        "views": 310
+      },
+      {
+        "author": "cy_sails",
+        "author_handle": "cy_sails",
+        "author_name": "Cy",
+        "created_at": "2024-12-14T18:42:03Z",
+        "id": "1868001000000000003",
+        "lang": "en",
+        "likes": 0,
+        "media": [],
+        "metrics": {
+          "bookmarks": 0,
+          "likes": 0,
+          "replies": 0,
+          "reposts": 0,
+          "views": null
+        },
+        "parent_id": "1867998500877242593",
+        "quoted_text": null,
+        "text": "Worth reading next to charts.example.net/north?sheet=4",
+        "time_text": null,
+        "url": "https://x.com/cy_sails/status/1868001000000000003",
+        "views": null
+      },
+      {
+        "author": "dee_dredge",
+        "author_handle": "dee_dredge",
+        "author_name": "Dee",
+        "created_at": "2024-12-14T18:47:03Z",
+        "id": "1868001000000000004",
+        "lang": "en",
+        "likes": 2,
+        "media": [],
+        "metrics": {
+          "bookmarks": 0,
+          "likes": 2,
+          "replies": 0,
+          "reposts": 0,
+          "views": 55
+        },
+        "parent_id": "1867998500877242593",
+        "quoted_text": null,
+        "text": "Finally!",
+        "time_text": null,
+        "url": "https://x.com/dee_dredge/status/1868001000000000004",
+        "views": 55
+      },
+      {
+        "author": "eli_float",
+        "author_handle": "eli_float",
+        "author_name": "Eli",
+        "created_at": "2024-12-14T18:52:03Z",
+        "id": "1868001000000000005",
+        "lang": null,
+        "likes": 1,
+        "media": [
+          {
+            "alt": null,
+            "kind": "video",
+            "url": "https://pbs.twimg.com/ext_tw_video_thumb/1/pu/img/thumb.jpg"
+          }
+        ],
+        "metrics": {
+          "bookmarks": 0,
+          "likes": 1,
+          "replies": 0,
+          "reposts": 0,
+          "views": 41
+        },
+        "parent_id": "1867998500877242593",
+        "quoted_text": null,
+        "text": "",
+        "time_text": null,
+        "url": "https://x.com/eli_float/status/1868001000000000005",
+        "views": 41
+      }
+    ],
+    "replies_error": null,
+    "reply_stats": {
+      "nested": 1,
+      "shown": 4,
+      "total": 4
+    },
+    "source": "tweet_detail"
+  },
+  "links": [
+    {
+      "text": "Post by Ada Example 🌊 (@ada_example)",
+      "url": "https://x.com/ada_example/status/1867998500877242593"
+    },
+    {
+      "text": "example.org/tide-notes…",
+      "url": "https://example.org/tide-notes/2024"
+    },
+    {
+      "text": "image",
+      "url": "https://pbs.twimg.com/media/TideTable01.jpg"
+    },
+    {
+      "text": "charts.example.net/north?sheet=4",
+      "url": "https://charts.example.net/north?sheet=4"
+    },
+    {
+      "text": "video",
+      "url": "https://pbs.twimg.com/ext_tw_video_thumb/1/pu/img/thumb.jpg"
+    },
+    {
+      "text": "Post by Bo (@bo_reader)",
+      "url": "https://x.com/bo_reader/status/1868001000000000001"
+    },
+    {
+      "text": "Post by Ada Example 🌊 (@ada_example)",
+      "url": "https://x.com/ada_example/status/1868001000000000002"
+    },
+    {
+      "text": "Post by Cy (@cy_sails)",
+      "url": "https://x.com/cy_sails/status/1868001000000000003"
+    },
+    {
+      "text": "Post by Dee (@dee_dredge)",
+      "url": "https://x.com/dee_dredge/status/1868001000000000004"
+    },
+    {
+      "text": "Post by Eli (@eli_float)",
+      "url": "https://x.com/eli_float/status/1868001000000000005"
+    }
+  ],
+  "title": "Ada Example 🌊 (@ada_example) on X: \"The tide tables for the harbour are finally machine readable. Two years of asking, one afternoon of…\"",
+  "warnings": [
+    "x_best_effort: read from the data the page loads for itself, which x.com changes without notice"
+  ]
+}

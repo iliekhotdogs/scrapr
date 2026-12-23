@@ -44,6 +44,7 @@ enum Ending {
 fn http_refusal(e: &HttpError) -> Refusal {
     let status = match e {
         HttpError::Timeout => Status::Timeout,
+        HttpError::WayClosed => Status::Blocked,
         _ => Status::Error,
     };
     Refusal::new(status, None, e.to_string())
@@ -52,9 +53,18 @@ fn http_refusal(e: &HttpError) -> Refusal {
 fn browser_refusal(e: &BrowserError) -> Refusal {
     let status = match e {
         BrowserError::Timeout => Status::Timeout,
+        BrowserError::WayClosed => Status::Blocked,
         _ => Status::Error,
     };
     Refusal::new(status, None, e.to_string())
+}
+
+/// The way into Reddit that a request to this server takes, with the user's
+/// login or without it, for [`RequestOptions::way_in`].
+fn way_in(url: &Url, with_login: bool) -> String {
+    let (host, port) = (url.host_str().unwrap_or(""), url.port_or_known_default());
+    let who = if with_login { " with a login" } else { "" };
+    format!("{host}:{}{who}", port.unwrap_or(0))
 }
 
 /// Would trying again with the user's session make sense after this? Not
@@ -100,14 +110,29 @@ impl Scrapr {
             headers,
             user_agent: Some(self.reddit_user_agent()),
             anonymous: true,
-            // The chain has its own fallbacks: at most one retry.
-            retries: Some(self.config().retries.min(1)),
+            // The chain has its own fallbacks: at most one retry, and none
+            // in a run, which counts its tries itself.
+            retries: Some(self.http().settings().retries.min(1)),
+            way_in: Some(way_in(url, !cookies.is_empty())),
             ..RequestOptions::default()
         };
         self.http()
             .get(url, &request)
             .await
             .map_err(|e| http_refusal(&e))
+    }
+
+    /// In a run, one request that `base` turns away at the door goes for all
+    /// that would be asked like it, those that wait for their turn included.
+    /// Says whether this was such a refusal.
+    fn note_reddit_refusal(&self, base: &str, refusal: &Refusal, with_login: bool) -> bool {
+        let at_the_door = self.is_swarm()
+            && refusal.login_could_help()
+            && !reddit::is_about_the_content(&refusal.reason);
+        if at_the_door && let Ok(base) = Url::parse(base) {
+            self.limiter().close_way(&way_in(&base, with_login));
+        }
+        at_the_door
     }
 
     /// Ask for the JSON view of `plan` under `base` over plain HTTP.
@@ -166,12 +191,16 @@ impl Scrapr {
     /// Read `plan` in the browser: the JSON view, then the page itself.
     async fn reddit_via_browser(&self, plan: &Plan, base: &str) -> Result<Parsed, Refusal> {
         let saved = self.has_saved_session(&self.reddit_site());
-        let session = self.browser(saved).await.map_err(|e| browser_refusal(&e))?;
+        let way = format!("reddit in the browser, saved login: {saved}");
+        let request = PageRequest {
+            way_in: Some(way.clone()),
+            ..PageRequest::default()
+        };
 
         let mut refusal: Option<Refusal> = None;
         if let Some(json_url) = plan.json_url(base) {
-            match session.fetch_page(&json_url, &PageRequest::default()).await {
-                Ok(page) => {
+            match self.open_page(saved, &json_url, &request).await {
+                Ok((page, _)) => {
                     let status = page.http_status.unwrap_or(0);
                     let body = page.text_body.or(page.html).unwrap_or_default();
                     if (200..300).contains(&status)
@@ -181,7 +210,7 @@ impl Scrapr {
                         return Ok(parsed);
                     }
                     let r = reddit::classify_refusal(status, &page.final_url, &body);
-                    if r.status == Status::NotFound {
+                    if r.status == Status::NotFound || r.is_rate_limit() {
                         return Err(r);
                     }
                     refusal = Some(r);
@@ -193,8 +222,8 @@ impl Scrapr {
         let page_url = plan
             .page_url(base)
             .ok_or_else(|| Refusal::new(Status::Error, None, "could not build the reddit URL"))?;
-        match session.fetch_page(&page_url, &PageRequest::default()).await {
-            Ok(page) => {
+        match self.open_page(saved, &page_url, &request).await {
+            Ok((page, _)) => {
                 let status = page.http_status.unwrap_or(0);
                 let html = page.html.unwrap_or_default();
                 if (200..300).contains(&status) {
@@ -209,6 +238,22 @@ impl Scrapr {
                     }
                 }
                 let r = reddit::classify_refusal(status, &page.final_url, &html);
+                if self.is_swarm()
+                    && r.login_could_help()
+                    && !reddit::is_about_the_content(&r.reason)
+                    && !refusal
+                        .as_ref()
+                        .is_some_and(|told| reddit::is_about_the_content(&told.reason))
+                {
+                    self.limiter().close_way(&way);
+                }
+                if r.status == Status::Blocked
+                    && !r.is_rate_limit()
+                    && let Some(told) =
+                        refusal.take_if(|told| reddit::is_about_the_content(&told.reason))
+                {
+                    return Err(told);
+                }
                 // "Not the JSON view" makes no sense for a page; say what
                 // was actually wrong.
                 Err(
@@ -255,7 +300,15 @@ impl Scrapr {
 
         // A share link has to be followed to its thread first.
         if plan.kind == PlanKind::Share {
-            let mut landed = self.reddit_resolve_share(&plan, public, &[]).await;
+            let mut landed = match self.memo.reddit_refusal(self.is_swarm()) {
+                Some(memo) if opts.mode != Mode::Browser => Err(memo),
+                _ => self.reddit_resolve_share(&plan, public, &[]).await,
+            };
+            if let Err(r) = &landed
+                && r.status == Status::Blocked
+            {
+                self.note_reddit_refusal(public, r, false);
+            }
             if let Err(r) = &landed
                 && session_could_help(r)
                 && opts.mode != Mode::Browser
@@ -265,6 +318,9 @@ impl Scrapr {
                     landed = self
                         .reddit_resolve_share(&plan, with_session, &session)
                         .await;
+                    if let Err(r) = &landed {
+                        self.note_reddit_refusal(with_session, r, true);
+                    }
                     cookies = Some(session);
                 }
             }
@@ -288,7 +344,7 @@ impl Scrapr {
 
         // 1. The public JSON view, without any account.
         if opts.mode != Mode::Browser {
-            if let Some(memo) = self.memo.reddit_refusal() {
+            if let Some(memo) = self.memo.reddit_refusal(self.is_swarm()) {
                 notes.push(format!(
                     "reddit_public_json: skipped, reddit refused logged-out requests a moment ago \
                      ({})",
@@ -314,6 +370,9 @@ impl Scrapr {
                         // Refused at the door, whatever was asked for (as
                         // opposed to "this community is private").
                         let turned_away = first.status == Status::Blocked;
+                        if turned_away {
+                            self.note_reddit_refusal(public, &first, false);
+                        }
                         refusals.push(first);
                         if ask_old {
                             match self.reddit_json_via_http(&plan, with_session, &[]).await {
@@ -331,8 +390,12 @@ impl Scrapr {
                                         "reddit_public_json (old.reddit.com): {}",
                                         second.reason
                                     ));
-                                    if turned_away && second.login_could_help() {
+                                    if turned_away
+                                        && second.login_could_help()
+                                        && !reddit::is_about_the_content(&second.reason)
+                                    {
                                         self.memo.remember_reddit_refusal(&second);
+                                        self.note_reddit_refusal(with_session, &second, false);
                                     }
                                     refusals.push(second);
                                 }
@@ -374,7 +437,10 @@ impl Scrapr {
                     }
                     Err(r) => {
                         notes.push(format!("reddit_session_json: {}", r.reason));
-                        let last = !session_could_help(&r);
+                        // A run does not bring a refused login to the
+                        // browser, but leaves the site alone.
+                        let last = !session_could_help(&r)
+                            || self.note_reddit_refusal(with_session, &r, true);
                         refusals.push(r);
                         if last {
                             return Some(self.reddit_failure(result, notes, refusals, true));
@@ -395,6 +461,18 @@ impl Scrapr {
                         result.viewed_as = ViewedAs::Unknown;
                     }
                     return Some(self.reddit_ok(result, &parsed, &plan, Method::Browser, notes));
+                }
+                // The session was told more over plain HTTP: that the content
+                // is private, say. That stays the answer.
+                Err(r)
+                    if r.status == Status::Blocked
+                        && !r.is_rate_limit()
+                        && cookies.is_some()
+                        && refusals
+                            .last()
+                            .is_some_and(|told| reddit::is_about_the_content(&told.reason)) =>
+                {
+                    notes.push(format!("reddit_browser: {}", r.reason));
                 }
                 Err(r) => {
                     notes.push(format!("reddit_browser: {}", r.reason));
@@ -464,6 +542,8 @@ impl Scrapr {
                     refusals
                         .iter()
                         .rposition(|r| r.status == Status::LoginRequired)
+                        // What a login would not have changed is what ended it.
+                        .or_else(|| refusals.iter().rposition(|r| !r.login_could_help()))
                         .or(if refusals.is_empty() { None } else { Some(0) })
                 }
             });

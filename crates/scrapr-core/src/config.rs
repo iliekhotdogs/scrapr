@@ -277,7 +277,23 @@ pub struct SelectorConfig {
 
 impl Config {
     pub fn from_toml_str(s: &str) -> Result<Self> {
-        let cfg: Config = toml::from_str(s).map_err(|e| ScraprError::Config(e.to_string()))?;
+        let cfg: Config = toml::from_str(s).map_err(|e| {
+            // Not the error as it prints itself: that shows the line, which
+            // may hold a token. Neither the values its message can quote.
+            let mut why = e.message().to_string();
+            if let (Some(from), Some(to)) = (why.find('"'), why.rfind('"'))
+                && from < to
+            {
+                why.replace_range(from + 1..to, "...");
+            }
+            let line = e.span().map_or(0, |at| {
+                1 + s.as_bytes()[..at.start.min(s.len())]
+                    .iter()
+                    .filter(|b| **b == b'\n')
+                    .count()
+            });
+            ScraprError::Config(format!("line {line}: {why}"))
+        })?;
         cfg.validate()?;
         Ok(cfg)
     }
@@ -522,6 +538,21 @@ impl Paths {
 
     pub fn cache_db(&self) -> PathBuf {
         self.home.join("cache.db")
+    }
+
+    /// When each site may be asked next, shared by all scrapr processes.
+    pub fn rate_db(&self) -> PathBuf {
+        self.home.join("rate.db")
+    }
+
+    /// The runs and jobs of `scrapr swarm`.
+    pub fn swarm_db(&self) -> PathBuf {
+        self.home.join("swarm.db")
+    }
+
+    /// Lock and log files of swarm runs.
+    pub fn swarm_dir(&self) -> PathBuf {
+        self.home.join("swarm")
     }
 
     pub fn profiles_dir(&self) -> PathBuf {
@@ -849,6 +880,21 @@ mod tests {
     fn unknown_keys_are_rejected() {
         let err = Config::from_toml_str("user_agnet = \"typo\"").unwrap_err();
         assert!(err.to_string().contains("user_agnet"), "{err}");
+    }
+
+    #[test]
+    fn errors_name_the_line_and_do_not_show_it() {
+        for broken in [
+            "retries = 1\n[headers]\nAuthorization = \"Bearer SECRET",
+            "retries = 1\n[headers]\nAuthorization = Bearer SECRET",
+            "retries = 1\n\nheaders = \"Bearer SECRET\"",
+            "retries = 1\n\nretries = \"a \\\" SECRET\"",
+            "[headers]\n\nAuthorization = [\"SECRET\"]",
+        ] {
+            let err = Config::from_toml_str(broken).unwrap_err().to_string();
+            assert!(!err.contains("SECRET"), "{err}");
+            assert!(err.contains("line 3"), "{err}");
+        }
     }
 
     #[test]

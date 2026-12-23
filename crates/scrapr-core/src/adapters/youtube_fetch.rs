@@ -212,6 +212,22 @@ fn find_caption_file(dir: &Path, id: &str) -> Option<(PathBuf, String)> {
     found.into_iter().next().map(|(_, path, ext)| (path, ext))
 }
 
+/// What a caption track that could not be fetched means for the rest: a
+/// refusal goes for the site, and what may be over in a moment is worth
+/// asking for again, so the result is not kept.
+fn note_captions_failure(result: &mut FetchResult, why: &str) {
+    let refused = youtube::is_refusal(why);
+    if refused {
+        result.refused = Some("blocked (captions)".into());
+    } else if youtube::is_passing(why) {
+        result.try_again = true;
+    }
+    result.stand_in |= refused || result.try_again;
+}
+
+const SESSION_USED: &str =
+    "youtube_session: YouTube asked for a sign-in, so your saved YouTube session was used";
+
 fn sign_in_hint(used_session: bool) -> &'static str {
     if used_session {
         "; your saved YouTube session did not get access either"
@@ -234,16 +250,38 @@ impl Scrapr {
     }
 
     /// One paced yt-dlp run. With a `session`, its cookies are in the file
-    /// for the length of the run and removed straight after it.
+    /// for the length of the run and removed straight after it. Once YouTube
+    /// turned a visitor of this run away, the saved session is used instead
+    /// of asking as another one.
     async fn yt_dlp(
         &self,
         exe: &Path,
-        args: &[OsString],
-        session: Option<(&Path, &[ImportedCookie])>,
+        cookie_file: &Path,
+        more_args: &[OsString],
+        session: &mut Option<Vec<ImportedCookie>>,
     ) -> Result<Run, RunFailure> {
-        self.limiter().acquire(RATE_HOST).await;
+        let visitors_refused = || self.limiter().is_way_closed(RATE_HOST);
+        let mut looked = session.is_some();
+        loop {
+            if !looked && visitors_refused() {
+                // This can take a while: a turn taken before would be over.
+                *session = Some(self.youtube_session().await).filter(|c| !c.is_empty());
+                looked = true;
+            }
+            self.limiter().acquire(RATE_HOST).await;
+            if looked || !visitors_refused() {
+                break;
+            }
+        }
+        if self.limiter().is_stopped(RATE_HOST) {
+            return Err(RunFailure::Start(crate::rate::SITE_STOPPED.into()));
+        }
+        let session = session.as_deref().map(|cookies| (cookie_file, cookies));
+        let mut args = self.yt_dlp_args(session.map(|(file, _)| file));
+        args.extend_from_slice(more_args);
         let limit = Duration::from_secs(self.config().youtube.timeout_secs);
-        tracing::debug!(yt_dlp = %exe.display(), ?args, "running yt-dlp");
+        // Without the arguments: they can hold a proxy's password.
+        tracing::debug!(yt_dlp = %exe.display(), "running yt-dlp");
         if let Some((file, cookies)) = session {
             write_cookie_file(file, cookies).map_err(|e| {
                 RunFailure::Start(format!(
@@ -251,7 +289,7 @@ impl Scrapr {
                 ))
             })?;
         }
-        let outcome = run(exe, args, limit).await;
+        let outcome = run(exe, &args, limit).await;
         if let Some((file, _)) = session {
             // yt-dlp is done with the session cookies.
             let _ = std::fs::remove_file(file);
@@ -262,6 +300,23 @@ impl Scrapr {
             }
         }
         outcome
+    }
+
+    /// After a failed run without a session: is there one that could help?
+    async fn youtube_sign_in(
+        &self,
+        status: Status,
+        message: &str,
+        session: &mut Option<Vec<ImportedCookie>>,
+    ) -> bool {
+        if session.is_some() || !youtube::sign_in_could_help(status, message) {
+            return false;
+        }
+        *session = Some(self.youtube_session().await).filter(|c| !c.is_empty());
+        if session.is_some() && self.is_swarm() && youtube::is_refusal(message) {
+            self.limiter().close_way(RATE_HOST);
+        }
+        session.is_some()
     }
 
     /// Arguments every yt-dlp run gets.
@@ -343,8 +398,7 @@ impl Scrapr {
         let mut session: Option<Vec<ImportedCookie>> = None;
         let mut ignore_formats = false;
         let (info_bytes, info) = loop {
-            let mut args = self.yt_dlp_args(session.as_ref().map(|_| cookie_path.as_path()));
-            args.push("--dump-single-json".into());
+            let mut args: Vec<OsString> = vec!["--dump-single-json".into()];
             if ignore_formats {
                 args.push("--ignore-no-formats-error".into());
             }
@@ -361,13 +415,7 @@ impl Scrapr {
             args.push("--".into());
             args.push(watch_url.as_str().into());
 
-            let outcome = self
-                .yt_dlp(
-                    &exe,
-                    &args,
-                    session.as_deref().map(|c| (cookie_path.as_path(), c)),
-                )
-                .await;
+            let outcome = self.yt_dlp(&exe, &cookie_path, &args, &mut session).await;
             let done = match outcome {
                 Ok(done) => done,
                 Err(RunFailure::Timeout) => {
@@ -401,31 +449,22 @@ impl Scrapr {
                 continue;
             }
             let wants_sign_in = youtube::sign_in_could_help(status, &message);
-            if wants_sign_in && session.is_none() {
-                let cookies = self.youtube_session().await;
-                if !cookies.is_empty() {
-                    session = Some(cookies);
-                    result.warn(
-                        "youtube_session: YouTube asked for a sign-in, so your saved YouTube \
-                         session was used",
-                    );
-                    continue;
-                }
+            if self.youtube_sign_in(status, &message, &mut session).await {
+                continue;
             }
             let hint = if wants_sign_in {
                 sign_in_hint(session.is_some())
             } else {
                 ""
             };
+            if session.is_some() {
+                result.warn(SESSION_USED);
+            }
             result.status = status;
             result.error = Some(format!("{message}{hint}"));
             return result;
         };
 
-        if session.is_some() {
-            // Refused as a visitor, answered with the session.
-            result.viewed_as = ViewedAs::LoggedIn;
-        }
         let video = youtube::parse_info(&info);
         if video.title.is_empty() && ignore_formats {
             // With format errors ignored yt-dlp also plays down "this video
@@ -448,18 +487,14 @@ impl Scrapr {
                     ));
                 }
                 match self
-                    .youtube_captions(
-                        &exe,
-                        &work,
-                        &video.id,
-                        &info_bytes,
-                        &choice,
-                        session.as_deref(),
-                    )
+                    .youtube_captions(&exe, &work, &video.id, &info_bytes, &choice, &mut session)
                     .await
                 {
                     Ok(t) => transcript = Some(t),
-                    Err(why) => result.warn(format!("captions_failed: {why}")),
+                    Err(why) => {
+                        note_captions_failure(&mut result, &why);
+                        result.warn(format!("captions_failed: {why}"));
+                    }
                 }
             }
         }
@@ -486,7 +521,7 @@ impl Scrapr {
                             &video.id,
                             &info_bytes,
                             &spoken,
-                            session.as_deref(),
+                            &mut session,
                         )
                         .await
                     {
@@ -497,13 +532,23 @@ impl Scrapr {
                             transcript = Some(full);
                         }
                         Ok(_) => {}
-                        Err(why) => result.warn(format!(
-                            "captions_incomplete: {stops}, and speech recognition could not be \
-                             fetched ({why})"
-                        )),
+                        Err(why) => {
+                            note_captions_failure(&mut result, &why);
+                            result.warn(format!(
+                                "captions_incomplete: {stops}, and speech recognition could not \
+                                 be fetched ({why})"
+                            ));
+                        }
                     }
                 }
             }
+        }
+
+        // For the captions at the latest.
+        if session.is_some() {
+            result.warn(SESSION_USED);
+            // Refused as a visitor, answered with the session.
+            result.viewed_as = ViewedAs::LoggedIn;
         }
 
         let mut comments = if opts.comments {
@@ -531,7 +576,7 @@ impl Scrapr {
         id: &str,
         info: &[u8],
         choice: &CaptionChoice,
-        session: Option<&[ImportedCookie]>,
+        session: &mut Option<Vec<ImportedCookie>>,
     ) -> Result<Transcript, String> {
         if choice
             .lang
@@ -546,9 +591,7 @@ impl Scrapr {
             .map_err(|e| format!("cannot write to the work directory: {e}"))?;
 
         let cookie_path = work.path.join("cookies.txt");
-        let mut args = self.yt_dlp_args(session.map(|_| cookie_path.as_path()));
-        args.push("--load-info-json".into());
-        args.push(info_path.into());
+        let mut args: Vec<OsString> = vec!["--load-info-json".into(), info_path.into()];
         args.push(if choice.auto {
             "--write-auto-subs".into()
         } else {
@@ -566,14 +609,19 @@ impl Scrapr {
         let extra_args = &self.config().youtube.extra_args;
         args.extend(extra_args.iter().map(OsString::from));
 
-        let run_session = session.map(|c| (cookie_path.as_path(), c));
-        let done = match self.yt_dlp(exe, &args, run_session).await {
-            Ok(done) => done,
-            Err(RunFailure::Timeout) => return Err("yt-dlp did not finish in time".into()),
-            Err(RunFailure::Start(message)) => return Err(message),
-        };
-        if !done.success {
-            return Err(youtube::classify_error(&done.stderr).1);
+        loop {
+            let done = match self.yt_dlp(exe, &cookie_path, &args, session).await {
+                Ok(done) => done,
+                Err(RunFailure::Timeout) => return Err("yt-dlp did not finish in time".into()),
+                Err(RunFailure::Start(message)) => return Err(message),
+            };
+            if done.success {
+                break;
+            }
+            let (status, message) = youtube::classify_error(&done.stderr);
+            if !self.youtube_sign_in(status, &message, session).await {
+                return Err(message);
+            }
         }
         let Some((path, ext)) = find_caption_file(&work.path, id) else {
             return Err(format!(

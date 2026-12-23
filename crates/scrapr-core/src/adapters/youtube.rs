@@ -376,6 +376,41 @@ pub fn parse_comments(info: &Value) -> Vec<VideoComment> {
         .unwrap_or_default()
 }
 
+/// Does yt-dlp's message say that YouTube turned the request away, whatever
+/// the video?
+pub(crate) fn is_refusal(message: &str) -> bool {
+    let low = message.to_ascii_lowercase();
+    [
+        "not a bot",
+        "http error 403",
+        "http error 429",
+        "too many requests",
+        "rate-limited by youtube",
+        "available, try again later",
+        "captcha",
+    ]
+    .iter()
+    .any(|n| low.contains(n))
+}
+
+/// Does yt-dlp's message tell of a failure that may be over in a moment?
+pub(crate) fn is_passing(message: &str) -> bool {
+    let low = message.to_ascii_lowercase();
+    [
+        "http error 5",
+        "timed out",
+        "timeout",
+        "did not finish in time",
+        "unable to connect",
+        "connection reset",
+        "connection aborted",
+        "getaddrinfo failed",
+        "name resolution",
+    ]
+    .iter()
+    .any(|n| low.contains(n))
+}
+
 /// What yt-dlp's error output means for the result.
 pub fn classify_error(stderr: &str) -> (Status, String) {
     let message = stderr
@@ -400,7 +435,7 @@ pub fn classify_error(stderr: &str) -> (Status, String) {
     let low = message.to_ascii_lowercase();
     let has = |needles: &[&str]| needles.iter().any(|n| low.contains(n));
 
-    let status = if has(&["not a bot", "http error 429", "too many requests"]) {
+    let status = if is_refusal(message) {
         Status::Blocked
     } else if has(&[
         "confirm your age",
@@ -461,7 +496,8 @@ pub fn is_format_error(message: &str) -> bool {
 
 /// Is this a failure the user's own logged-in session could get past?
 pub fn sign_in_could_help(status: Status, message: &str) -> bool {
-    status == Status::LoginRequired || message.to_ascii_lowercase().contains("sign in")
+    let low = message.to_ascii_lowercase();
+    status == Status::LoginRequired || low.contains("sign in") || low.contains("http error 403")
 }
 
 /// A number with thousands separators: `12,345`.
@@ -851,6 +887,18 @@ mod tests {
             ),
             (
                 "ERROR: [youtube] abc: Sign in to confirm you’re not a bot. Use --cookies-from-browser",
+                Status::Blocked,
+            ),
+            (
+                "ERROR: [youtube] abc: Video unavailable. This content isn't available, try again later. The current session has been rate-limited by YouTube for up to an hour.",
+                Status::Blocked,
+            ),
+            (
+                "ERROR: [youtube] abc: Video unavailable. This content isn’t available, try again later.",
+                Status::Blocked,
+            ),
+            (
+                "ERROR: [youtube] abc: YouTube is requiring a captcha challenge before playback",
                 Status::Blocked,
             ),
             (

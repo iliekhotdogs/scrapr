@@ -8,7 +8,7 @@
 
 use crate::error::{Result, ScraprError};
 use crate::guard::{GuardedResolver, SsrfBlocked, SsrfGuard, find_ssrf_block};
-use crate::rate::RateLimiter;
+use crate::rate::{RateLimiter, SITE_STOPPED};
 use reqwest::header::{ACCEPT, ACCEPT_LANGUAGE, HeaderMap, HeaderName, HeaderValue, LOCATION};
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -16,7 +16,7 @@ use std::time::Duration;
 use url::Url;
 
 /// Longest `Retry-After` we are willing to sit through before giving up.
-const MAX_RETRY_AFTER: Duration = Duration::from_secs(30);
+pub(crate) const MAX_RETRY_AFTER: Duration = Duration::from_secs(30);
 const MAX_BACKOFF: Duration = Duration::from_secs(10);
 
 #[derive(Debug, Clone)]
@@ -30,6 +30,9 @@ pub struct HttpSettings {
     pub retries: u32,
     /// First retry delay; doubles on each further retry.
     pub backoff_base: Duration,
+    /// Try again after HTTP 429. Off for swarm runs, which leave the whole
+    /// site alone instead.
+    pub retry_rate_limited: bool,
 }
 
 /// Per-request overrides.
@@ -42,6 +45,12 @@ pub struct RequestOptions {
     /// Send no stored cookies and keep none from the response: the request
     /// is made as a visitor without any session.
     pub anonymous: bool,
+    /// A page of a site with an adapter, asked for without it and without a
+    /// login: not asked for once the site is closed to links.
+    pub visitor: bool,
+    /// The way into a site that an adapter takes with this request: not made
+    /// once another one was turned away on it ([`RateLimiter::close_way`]).
+    pub way_in: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -99,10 +108,19 @@ pub enum HttpError {
     Connect(String),
     #[error("request failed: {0}")]
     Other(String),
+    #[error("{SITE_STOPPED}")]
+    SiteStopped,
+    #[error("{WAY_CLOSED}")]
+    WayClosed,
 }
 
+/// The error of a request that was not made because of
+/// [`RateLimiter::close_way`].
+pub(crate) const WAY_CLOSED: &str =
+    "not requested: another request of this run was refused in the same way";
+
 impl HttpError {
-    fn is_retryable(&self) -> bool {
+    pub(crate) fn is_retryable(&self) -> bool {
         matches!(self, HttpError::Timeout | HttpError::Connect(_))
     }
 }
@@ -144,7 +162,13 @@ fn map_reqwest_error(err: reqwest::Error) -> HttpError {
     HttpError::Other(describe(&err))
 }
 
-fn is_retryable_status(status: u16) -> bool {
+/// Does this status tell of a trouble that may be over in a moment? (429 is
+/// not one, but a request to stay away.)
+pub(crate) fn is_passing_status(status: u16) -> bool {
+    status >= 500 || matches!(status, 408 | 425)
+}
+
+pub(crate) fn is_retryable_status(status: u16) -> bool {
     matches!(status, 408 | 425 | 429 | 500 | 502 | 503 | 504)
 }
 
@@ -268,11 +292,27 @@ impl HttpClient {
             attempt += 1;
             let outcome = self.get_once(url, opts).await;
             // None = final; Some(hint) = retryable, with the server's delay hint.
+            let hint = |resp: &HttpResponse| {
+                resp.header("retry-after")
+                    .and_then(|v| parse_retry_after(v, chrono::Utc::now()))
+            };
+            if let Ok(resp) = &outcome
+                && let Some(host) = resp.final_url.host_str()
+            {
+                if resp.status == 429 {
+                    self.limiter.pause(host, hint(resp)).await;
+                } else if !self.settings.retry_rate_limited
+                    && is_retryable_status(resp.status)
+                    && let Some(asked) = hint(resp)
+                {
+                    // Whoever tries again (a swarm run) does so after that.
+                    let pause = Some(asked.min(MAX_RETRY_AFTER));
+                    self.limiter.pause(host, pause).await;
+                }
+            }
             let retry: Option<Option<Duration>> = match &outcome {
-                Ok(resp) if is_retryable_status(resp.status) => Some(
-                    resp.header("retry-after")
-                        .and_then(|v| parse_retry_after(v, chrono::Utc::now())),
-                ),
+                Ok(resp) if resp.status == 429 && !self.settings.retry_rate_limited => None,
+                Ok(resp) if is_retryable_status(resp.status) => Some(hint(resp)),
                 Err(e) if e.is_retryable() => Some(None),
                 _ => None,
             };
@@ -321,8 +361,22 @@ impl HttpClient {
                 .check_url(&current)
                 .await
                 .map_err(HttpError::Blocked)?;
+            let is_closed = || {
+                let way = opts.way_in.as_deref();
+                way.is_some_and(|way| self.limiter.is_way_closed(way))
+            };
+            if is_closed() {
+                return Err(HttpError::WayClosed);
+            }
             if let Some(host) = current.host_str() {
                 self.limiter.acquire(host).await;
+                if is_closed() {
+                    return Err(HttpError::WayClosed);
+                }
+                let from = origin.0.as_deref().unwrap_or(host);
+                if self.limiter.is_off_limits(host, from, opts.visitor) {
+                    return Err(HttpError::SiteStopped);
+                }
             }
 
             let same_host = current.host_str() == origin.0.as_deref()

@@ -655,6 +655,20 @@ async fn the_other_host_is_asked_when_the_main_one_refuses() {
     assert_eq!(header(&asked[0], "cookie"), None);
 }
 
+/// The first refusal does not explain why the second host did not help.
+#[tokio::test]
+async fn trouble_at_the_other_host_is_what_is_reported() {
+    for (code, status) in [(503, Status::Error), (451, Status::Blocked)] {
+        let reddit = Reddit::start().await;
+        serve(&reddit.public, THREAD_JSON, blocked()).await;
+        serve(&reddit.old, THREAD_JSON, html(code, "<h1>Sorry</h1>")).await;
+        let (engine, _home) = reddit.engine().await;
+        let r = engine.fetch(THREAD_URL, &opts()).await;
+        assert_eq!((r.status, r.http_status), (status, Some(code)));
+        assert!(has_warning(&r, "reddit_public_json:"), "{:?}", r.warnings);
+    }
+}
+
 #[tokio::test]
 async fn a_private_community_needs_a_login_and_is_not_held_against_the_rest() {
     let reddit = Reddit::start().await;
@@ -688,6 +702,59 @@ async fn a_private_community_needs_a_login_and_is_not_held_against_the_rest() {
     let r = engine.fetch(THREAD_URL, &opts()).await;
     assert_is_the_thread(&r);
     assert_eq!(r.warnings.len(), 1, "{:?}", r.warnings);
+}
+
+/// www.reddit.com refuses everything and old.reddit.com has the reason.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_is_said_of_one_community_is_not_remembered_for_the_others() {
+    let reddit = Reddit::start().await;
+    serve(&reddit.public, "/r/secretclub/.json", blocked()).await;
+    serve(&reddit.public, THREAD_JSON, blocked()).await;
+    let private = r#"{"reason": "private", "message": "Forbidden", "error": 403}"#;
+    let private = ResponseTemplate::new(403).set_body_raw(private, "application/json");
+    serve(&reddit.old, "/r/secretclub/.json", private).await;
+    serve(
+        &reddit.old,
+        "/r/secretclub/",
+        html(403, "<h1>Forbidden</h1>"),
+    )
+    .await;
+    let thread = json(fixture("reddit/thread.json"));
+    serve(&reddit.old, THREAD_JSON, thread).await;
+    let (engine, _home) = reddit.engine().await;
+    let club = "https://www.reddit.com/r/secretclub/";
+    let r = engine.fetch(club, &opts()).await;
+    assert_eq!(r.status, Status::LoginRequired, "{:?}", r.error);
+    let r = engine.fetch(THREAD_URL, &opts()).await;
+    assert_is_the_thread(&r);
+
+    // With a login that may not see it either, the browser's bare refusal
+    // does not hide the reason.
+    let Some(_slot) = browser_slot().await else {
+        return;
+    };
+    let home = home_with_a_logged_in_profile(&reddit).await;
+    let engine = Scrapr::new(reddit.config(), Paths::with_home(home.path()))
+        .await
+        .expect("engine");
+    for options in [opts(), browser_opts()] {
+        let r = engine.fetch(club, &options).await;
+        assert_eq!(r.status, Status::LoginRequired, "{:?}", r.warnings);
+        let error = r.error.as_deref().unwrap_or_default();
+        assert!(error.starts_with("this community is private"), "{error}");
+        assert!(has_warning(&r, "reddit_browser:"), "{:?}", r.warnings);
+    }
+    // A request to slow down is not a bare refusal.
+    Mock::given(method("GET"))
+        .and(path("/r/secretclub/"))
+        .respond_with(html(429, "<h1>Too Many Requests</h1>"))
+        .with_priority(1)
+        .mount(&reddit.old)
+        .await;
+    let r = engine.fetch(club, &opts()).await;
+    assert_eq!(r.status, Status::Blocked, "{:?}", r.warnings);
+    assert_eq!(r.http_status, Some(429));
+    engine.shutdown().await;
 }
 
 #[tokio::test]
@@ -870,6 +937,25 @@ async fn browser_mode_reads_the_json_view_in_the_browser() {
         seen(&reddit.public).await.is_empty(),
         "browser mode goes straight to the browser"
     );
+    engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn browser_mode_stops_when_told_to_slow_down() {
+    let Some(_slot) = browser_slot().await else {
+        return;
+    };
+    let reddit = Reddit::start().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(429).set_body_string("Too Many Requests"))
+        .mount(&reddit.old)
+        .await;
+    let (engine, _home) = reddit.engine().await;
+    let r = engine.fetch(THREAD_URL, &browser_opts()).await;
+    assert_eq!((r.status, r.http_status), (Status::Blocked, Some(429)));
+    let mut asked = seen(&reddit.old).await;
+    asked.retain(|r| r.url.path() != "/favicon.ico");
+    assert_eq!(asked.len(), 1, "the page was asked for after a 429");
     engine.shutdown().await;
 }
 

@@ -1,5 +1,111 @@
 # Smoke report
 
+## 3.1.0
+
+3.1.0 is 0.4.0, which was not released on its own, plus `scrapr serve`. Run on
+2026-12-23 with a release build on the same PC and an empty `SCRAPR_HOME`. The
+0.4.0 checks below were not repeated.
+
+`scrapr serve` on its default port, asked from PowerShell:
+
+| Request | HTTP | Result |
+| --- | --- | --- |
+| `GET /tools` | 200 | the nine tools |
+| `POST /fetch` https://example.com, twice | 200 | `ok`, `browser`; the second time from the cache |
+| `POST /fetch` https://quotes.toscrape.com/js/ | 200 | `ok`, `browser` |
+| `POST /fetch` https://quotes.toscrape.com/nothing-here | 200 | `not_found` |
+| `POST /fetch` http://127.0.0.1:8787/tools | 200 | `error`, refused by the SSRF guard |
+| `POST /transcript` jNQXAC9IVRw | 200 | `ok`, `yt_dlp` |
+| `POST /extract` https://quotes.toscrape.com/ with `.author` | 200 | `ok`, `static` |
+| `POST /swarm_status` with `{}` | 200 | `ok` |
+| `POST /fetch` without the token | 401 | refused |
+| `POST /fetch` with `{}` | 400 | says that `url` is missing |
+| `POST /nope` | 404 | names the nine tools |
+
+It listened on 127.0.0.1 only, and Ctrl+C ended it with exit code 0. Not run:
+the API with a saved login, and `scrapr serve` on Linux or macOS by hand.
+
+## 0.4.0
+
+Run on 2026-12-23 with a release build of 0.4.0 (29,117,440 bytes) on the same
+PC, with `SCRAPR_HOME` pointing at an empty folder. Everything below "0.2.0
+and older" was run on 2026-12-20 with an earlier build and not again. In this
+section the output is summarised, not pasted.
+
+### Engines and sites, logged out
+
+On 2026-12-22 a throwaway program opened one X post and one Reddit search
+three times per engine, before anything was built.
+
+| | X post | Reddit search (`/search/`) |
+| --- | --- | --- |
+| Chrome, headless | 0 of 3 (HTTP 403) | 0 of 3 ("Prove your humanity" page) |
+| Chrome, visible window | 3 of 3, with x.com's `TweetDetail` data | 0 of 3 (the same page) |
+| CloakBrowser | not run: not installed | not run: not installed |
+
+### X
+
+| Command | Result |
+| --- | --- |
+| `scrapr fetch https://x.com/jack/status/20 --refresh` | `ok` from the embed service, `x_page_unread` (HTTP 403), `replies_error: login_required`, no replies |
+| the same with `--headed --browser` | `ok` from the page, 3 of 19,260 replies, `x_replies_partial`, `replies_error: login_required` |
+
+The reader for x.com's own data was also run over one real answer, captured
+from a visitor's page: the post and its 3 replies, with parents, times and
+counts. That is not a test of the logged-in route. This and the run with
+`--headed` were done on 2026-12-22 with an earlier build.
+
+### Swarm
+
+`scrapr swarm run` with five URLs, one of them twice, printed the run id and
+`"duplicates": 1`. Three seconds later the run was `done`:
+
+| URL | `status` | `method` |
+| --- | --- | --- |
+| https://quotes.toscrape.com/nothing-here | `not_found` | `static` |
+| https://en.wikipedia.org/wiki/Web_scraping | `ok` | `static` |
+| https://example.com/ | `ok` | `browser` |
+| https://quotes.toscrape.com/js/ | `ok` | `browser` |
+
+Benchmark: 200 pages from a server on this PC that takes 200 ms per answer,
+with the rate limit set far out of the way (1000 a second). On real sites the
+limit per site decides, not the number of workers.
+
+| Workers | Seconds | Pages per second |
+| --- | --- | --- |
+| 1 | 46.78 | 4.3 |
+| 4 | 11.41 | 17.5 |
+| 16 | 3.73 | 53.7 |
+| 64 | 1.70 | 117.7 |
+
+`cargo test --release -p scrapr-cli --test cli_swarm -- --ignored --nocapture`
+runs it.
+
+### Reddit search
+
+`scrapr fetch "https://www.reddit.com/search/?q=…" --browser --no-adapter`
+(exit 4): `blocked`, HTTP 200, "bot-defense page (captcha)". Without
+`--browser` and `--no-adapter`: `login_required` (exit 5).
+
+### What became of the design
+
+The design for 0.3 and 0.4 had four components.
+
+| Component | In 0.4.0? | Why |
+| --- | --- | --- |
+| A: CloakBrowser engine | No | It was to be kept only if it read a page that Chrome could not. Chrome in a visible window reads X, and Reddit search was dropped. CloakBrowser itself was never installed or run. |
+| B: X replies | Yes | Tested with a local stand-in for x.com only. x.com refuses the headless browser logged out, and whether it does so logged in is not known. No setting opens a window for X; `--headed` does. |
+| C: Reddit search page | No | The page did not load logged out in either Chrome mode, and no login was available for the test. |
+| D: swarm | Yes | |
+
+### Not run
+
+- X with a login, so replies through `tweet_detail` have not been read live.
+- Reddit search with a login, or in CloakBrowser.
+- A swarm over real pages that need a login.
+
+## 0.2.0 and older
+
 Run on 2026-12-20 with the release build (`target\release\scrapr.exe`,
 26,024,960 bytes) on Windows 11 Home 10.0.26300, rustc 1.100.1, Chrome
 159.0.8154.113, yt-dlp 2026.12.12.

@@ -3,8 +3,10 @@
 //!
 //! - Reddit: the JSON view (public first, then the user's own session).
 //! - YouTube: yt-dlp for metadata and captions.
-//! - X: a post's page as the browser renders it (best effort), or the post
-//!   alone from X's public embed service when the page cannot be read.
+//! - X: a post's page in the browser (best effort): with a login, the post
+//!   and its replies from the data the page loads for itself, otherwise what
+//!   is shown; or the post alone from X's public embed service when the page
+//!   cannot be read.
 
 pub mod captions;
 pub mod reddit;
@@ -12,10 +14,11 @@ mod reddit_fetch;
 pub mod reddit_html;
 pub mod x;
 mod x_fetch;
+pub mod x_replies;
 pub mod youtube;
 mod youtube_fetch;
 
-use crate::result::{FetchResult, Link};
+use crate::result::{FetchResult, Link, Status};
 pub(crate) use reddit_fetch::has_reddit_session;
 use regex::Regex;
 use serde_json::{Map, Value};
@@ -23,6 +26,7 @@ use std::collections::HashSet;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use url::Url;
+pub(crate) use x_fetch::X_VISITORS;
 
 /// The most links one result lists.
 const MAX_LINKS: usize = 500;
@@ -155,15 +159,15 @@ pub fn route(url: &Url) -> Route {
 const REDDIT_REFUSAL_MEMORY: Duration = Duration::from_secs(600);
 
 /// How long x.com's refusal of the browser is remembered.
-const X_REFUSAL_MEMORY: Duration = Duration::from_secs(600);
+pub(crate) const X_REFUSAL_MEMORY: Duration = Duration::from_secs(600);
 
-/// x.com turning the browser away at the door: the HTTP status and what
-/// was said about it.
+/// x.com turning the browser away: how, and what was said about it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct XRefusal {
     /// The browser ran on the saved profile.
     pub saved: bool,
-    pub http_status: u16,
+    pub status: Status,
+    pub http_status: Option<u16>,
     pub reason: String,
 }
 
@@ -175,14 +179,15 @@ pub struct AdapterMemo {
 }
 
 impl AdapterMemo {
-    /// Reddit's recent refusal of logged-out requests, if there was one.
-    pub(crate) fn reddit_refusal(&self) -> Option<reddit::Refusal> {
+    /// Reddit's recent refusal of logged-out requests, if there was one. A
+    /// swarm run takes one refusal for all of its length (`for_good`).
+    pub(crate) fn reddit_refusal(&self, for_good: bool) -> Option<reddit::Refusal> {
         let slot = self
             .reddit_public_refused
             .lock()
             .unwrap_or_else(|e| e.into_inner());
         slot.as_ref()
-            .filter(|(at, _)| at.elapsed() < REDDIT_REFUSAL_MEMORY)
+            .filter(|(at, _)| for_good || at.elapsed() < REDDIT_REFUSAL_MEMORY)
             .map(|(_, r)| r.clone())
     }
 
@@ -195,14 +200,15 @@ impl AdapterMemo {
 
     /// x.com's recent refusal of the browser, if there was one for the same
     /// kind of profile. A login made since then changes the profile used,
-    /// and with it the answer.
-    pub(crate) fn x_refusal(&self, saved: bool) -> Option<XRefusal> {
+    /// and with it the answer. A swarm run takes one refusal for all of its
+    /// length (`for_good`).
+    pub(crate) fn x_refusal(&self, saved: bool, for_good: bool) -> Option<XRefusal> {
         let slot = self
             .x_page_refused
             .lock()
             .unwrap_or_else(|e| e.into_inner());
         slot.as_ref()
-            .filter(|(at, r)| at.elapsed() < X_REFUSAL_MEMORY && r.saved == saved)
+            .filter(|(at, r)| (for_good || at.elapsed() < X_REFUSAL_MEMORY) && r.saved == saved)
             .map(|(_, r)| r.clone())
     }
 
@@ -211,6 +217,21 @@ impl AdapterMemo {
             .x_page_refused
             .lock()
             .unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), refusal));
+    }
+}
+
+/// Is there an adapter for some of the pages of `site`, a registrable domain?
+pub(crate) fn has_adapter(site: &str) -> bool {
+    ["reddit.com", "youtube.com", "x.com"].contains(&site)
+}
+
+/// Is `url` fetched like any other page although adapters are on? Reddit's
+/// takes only some of the pages there.
+pub(crate) fn is_ordinary(url: &Url) -> bool {
+    match route(url) {
+        Route::Generic => true,
+        Route::Reddit => reddit::plan(url, 1, 1).is_none(),
+        Route::Youtube(_) | Route::X(_) => false,
     }
 }
 
@@ -279,24 +300,25 @@ mod tests {
     #[test]
     fn an_x_refusal_is_remembered_for_the_profile_it_was_given_to() {
         let memo = AdapterMemo::default();
-        assert!(memo.x_refusal(false).is_none());
+        assert!(memo.x_refusal(false, false).is_none());
         let refusal = XRefusal {
             saved: false,
-            http_status: 403,
+            status: Status::Blocked,
+            http_status: Some(403),
             reason: "refused".into(),
         };
         memo.remember_x_refusal(refusal.clone());
-        assert_eq!(memo.x_refusal(false), Some(refusal));
+        assert_eq!(memo.x_refusal(false, false), Some(refusal));
         // After a login the browser runs on the saved profile: ask again.
-        assert!(memo.x_refusal(true).is_none());
+        assert!(memo.x_refusal(true, true).is_none());
     }
 
     #[test]
     fn a_reddit_refusal_is_remembered() {
         let memo = AdapterMemo::default();
-        assert!(memo.reddit_refusal().is_none());
+        assert!(memo.reddit_refusal(true).is_none());
         let refusal = reddit::Refusal::new(crate::result::Status::Blocked, Some(403), "refused");
         memo.remember_reddit_refusal(&refusal);
-        assert_eq!(memo.reddit_refusal(), Some(refusal));
+        assert_eq!(memo.reddit_refusal(false), Some(refusal));
     }
 }

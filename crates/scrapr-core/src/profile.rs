@@ -80,9 +80,10 @@ pub fn chrome_is_using(user_data_dir: &Path) -> bool {
         if !marker.exists() {
             return false;
         }
-        // Chrome holds the file with no sharing, so being able to open it
-        // means it is a leftover from a crashed browser.
-        OpenOptions::new().read(true).open(&marker).is_err()
+        // Chrome lets others read the file it holds but not write to it, so
+        // being able to open it for writing means it is a leftover from a
+        // crashed browser.
+        OpenOptions::new().write(true).open(&marker).is_err()
     } else {
         std::fs::symlink_metadata(user_data_dir.join("SingletonLock")).is_ok()
     }

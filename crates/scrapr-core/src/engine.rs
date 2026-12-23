@@ -9,7 +9,7 @@ use crate::detect::viewed_as;
 use crate::error::Result;
 use crate::extract::{ExtractOptions, SelectorSpec};
 use crate::guard::SsrfGuard;
-use crate::http::{HttpClient, HttpError, HttpSettings, RequestOptions};
+use crate::http::{HttpClient, HttpError, HttpSettings, RequestOptions, is_passing_status};
 use crate::page::{Analysis, PageBody, PageInput, analyze_page};
 use crate::profile;
 use crate::rate::RateLimiter;
@@ -19,6 +19,7 @@ use serde_json::json;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
+use tokio::sync::{OwnedRwLockReadGuard, RwLock, Semaphore};
 use url::Url;
 
 /// How long session cookies read from the browser profile are reused.
@@ -48,7 +49,8 @@ impl Mode {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct FetchOptions {
     pub mode: Mode,
     pub selectors: Vec<SelectorSpec>,
@@ -131,13 +133,71 @@ pub(crate) fn apply_http_error(result: &mut FetchResult, err: &HttpError) {
     result.error = Some(err.to_string());
 }
 
+/// A refusal in a few words, for the list of sites a run left alone.
+pub(crate) fn refusal_text(result: &FetchResult) -> String {
+    let code = result
+        .http_status
+        .filter(|c| *c >= 400)
+        .map(|c| format!(" (HTTP {c})"))
+        .unwrap_or_default();
+    format!("{}{code}", result.status.as_str())
+}
+
+/// A running browser, and who is using it.
+struct Slot {
+    session: Arc<BrowserSession>,
+    /// Held shared by every user of the session, exclusively by whoever
+    /// wants to close it once nobody is using it.
+    users: Arc<RwLock<()>>,
+}
+
 /// The browsers an engine has running: one on the saved profile (for
 /// sites the user logged in to) and one on a throwaway profile (for
 /// everything else).
 #[derive(Default)]
 struct Browsers {
-    saved: Option<Arc<BrowserSession>>,
-    throwaway: Option<Arc<BrowserSession>>,
+    saved: tokio::sync::Mutex<Option<Slot>>,
+    throwaway: tokio::sync::Mutex<Option<Slot>>,
+}
+
+/// A browser session in use. While one of these exists the session is not
+/// closed to make room for somebody else.
+pub struct BrowserLease {
+    session: Arc<BrowserSession>,
+    _using: OwnedRwLockReadGuard<()>,
+}
+
+impl std::ops::Deref for BrowserLease {
+    type Target = BrowserSession;
+
+    fn deref(&self) -> &BrowserSession {
+        &self.session
+    }
+}
+
+/// After the saved browser was closed to let others at the profile: how
+/// long to wait before taking it again. Waiting processes look at the lock
+/// every 200 ms.
+const HANDOVER_GAP: Duration = Duration::from_millis(1200);
+
+/// Time enough to start the browser.
+const BROWSER_START: Duration = Duration::from_secs(5);
+
+/// Where a fetch stands after its first step.
+pub(crate) enum FirstStep {
+    /// The answer.
+    Done(Box<FetchResult>),
+    /// It takes a browser (or yt-dlp) from here on.
+    Heavy(Box<HeavyFetch>),
+}
+
+/// The rest of a fetch: what [`Scrapr::fetch_rest`] needs to finish it.
+pub(crate) struct HeavyFetch {
+    target: Url,
+    key: String,
+    /// The static answer and why it was not enough; `None` when plain HTTP
+    /// was not tried.
+    after_static: Option<(Analysis, String)>,
 }
 
 pub struct Scrapr {
@@ -148,7 +208,12 @@ pub struct Scrapr {
     limiter: Arc<RateLimiter>,
     cache: Option<Cache>,
     cookies: Arc<Vec<ImportedCookie>>,
-    browsers: tokio::sync::Mutex<Browsers>,
+    browsers: Browsers,
+    /// Swarm runs: the longest to hold the saved profile at a time, so that
+    /// other scrapr processes waiting for it get their turn.
+    saved_hold: Option<Duration>,
+    /// Swarm runs: the tabs both browsers may have open together.
+    tab_budget: Option<Arc<Semaphore>>,
     /// Session cookies read from the saved browser profile, per site.
     profile_cookies: tokio::sync::Mutex<HashMap<String, (std::time::Instant, SiteCookies)>>,
     /// Per-adapter notes the engine keeps between fetches.
@@ -170,13 +235,29 @@ impl Scrapr {
     /// unreadable cookie file; a cache that cannot be opened is only a
     /// warning.
     pub async fn new(config: Config, paths: Paths) -> Result<Self> {
+        Self::build(config, paths, None).await
+    }
+
+    /// An engine for a swarm run: it gives the saved profile back every so
+    /// often, and leaves a site that answers HTTP 429 alone.
+    /// `tabs` is the most browser tabs it has open at a time.
+    pub async fn new_for_swarm(config: Config, paths: Paths, tabs: usize) -> Result<Self> {
+        Self::build(config, paths, Some(tabs)).await
+    }
+
+    async fn build(config: Config, paths: Paths, swarm_tabs: Option<usize>) -> Result<Self> {
         config.validate()?;
         let guard =
             Arc::new(SsrfGuard::new(config.allow_private).with_allowed_hosts(&config.allow_hosts));
-        let limiter = Arc::new(RateLimiter::new(
-            config.rate_limit.default_rps,
-            &config.rate_limit.domains,
-        ));
+        let limiter = Arc::new(
+            RateLimiter::new(config.rate_limit.default_rps, &config.rate_limit.domains)
+                .shared_at(paths.rate_db()),
+        );
+        // Shorter than the time others wait for the lock, with room for
+        // Chrome to close.
+        let saved_hold = swarm_tabs
+            .map(|_| Duration::from_secs(config.browser.lock_timeout_secs.max(4)).mul_f64(0.75));
+        let tab_budget = swarm_tabs.map(|n| Arc::new(Semaphore::new(n.max(1))));
 
         let cookies: Vec<ImportedCookie> = match &config.cookie_file {
             Some(path) => {
@@ -199,8 +280,14 @@ impl Scrapr {
                 timeout: Duration::from_secs(config.timeout_secs),
                 max_body_bytes: config.max_body_bytes,
                 max_redirects: config.max_redirects,
-                retries: config.retries,
+                // A run counts its tries itself.
+                retries: if swarm_tabs.is_some() {
+                    0
+                } else {
+                    config.retries
+                },
                 backoff_base: Duration::from_millis(config.retry_backoff_ms),
+                retry_rate_limited: swarm_tabs.is_none(),
             },
             guard.clone(),
             limiter.clone(),
@@ -237,7 +324,9 @@ impl Scrapr {
             limiter,
             cache,
             cookies: Arc::new(cookies),
-            browsers: tokio::sync::Mutex::new(Browsers::default()),
+            browsers: Browsers::default(),
+            saved_hold,
+            tab_budget,
             profile_cookies: tokio::sync::Mutex::new(HashMap::new()),
             memo: AdapterMemo::default(),
         })
@@ -278,21 +367,48 @@ impl Scrapr {
         if let Some(c) = &self.cache {
             c.close().await;
         }
+        self.limiter.close().await;
     }
 
     /// Close the browsers this engine started and say how many there were.
     /// They are started again on demand.
     pub async fn close_browsers(&self) -> usize {
-        let (saved, throwaway) = {
-            let mut slots = self.browsers.lock().await;
-            (slots.saved.take(), slots.throwaway.take())
-        };
         let mut closed = 0;
-        for session in [saved, throwaway].into_iter().flatten() {
-            session.close().await;
-            closed += 1;
+        for slot in [&self.browsers.saved, &self.browsers.throwaway] {
+            let taken = slot.lock().await.take();
+            if let Some(slot) = taken {
+                slot.session.close().await;
+                closed += 1;
+            }
         }
         closed
+    }
+
+    /// Swarm runs, called every so often: give the saved profile back once
+    /// this engine has held it for half its time. Fetches that are using it
+    /// finish first (they are cut off when the whole time is up); new ones
+    /// wait until others had a chance to take it.
+    pub(crate) async fn hand_over_saved_profile(&self) {
+        let Some(hold) = self.saved_hold else {
+            return;
+        };
+        let mut slot = self.browsers.saved.lock().await;
+        if slot
+            .as_ref()
+            .is_none_or(|s| s.session.held_for() < hold / 2)
+        {
+            return;
+        }
+        if let Some(due) = slot.take() {
+            {
+                let _nobody_left = due.users.write().await;
+                due.session.close().await;
+            }
+            // The profile's lock goes with the session.
+            drop(due);
+            tracing::debug!("gave the saved profile back");
+            tokio::time::sleep(HANDOVER_GAP).await;
+        }
     }
 
     /// Does the saved browser profile hold a login for `host`?
@@ -308,6 +424,11 @@ impl Scrapr {
             return false;
         };
         profile::covers(&profile::load_sites(&sites_file), host)
+    }
+
+    /// Does this engine work for a swarm run?
+    pub(crate) fn is_swarm(&self) -> bool {
+        self.saved_hold.is_some()
     }
 
     fn browser_settings(&self, saved: bool) -> std::result::Result<BrowserSettings, BrowserError> {
@@ -347,49 +468,96 @@ impl Scrapr {
             max_html_bytes: usize::try_from(self.config.max_body_bytes).unwrap_or(usize::MAX),
             cookies: self.cookies.as_ref().clone(),
             max_tabs: 4,
+            max_hold: if saved { self.saved_hold } else { None },
+            tab_budget: self.tab_budget.clone(),
         })
     }
 
     /// The browser that serves `host`, started on first use: the saved
     /// profile for sites the user logged in to, a throwaway one otherwise.
-    pub async fn browser_for(
-        &self,
-        host: &str,
-    ) -> std::result::Result<Arc<BrowserSession>, BrowserError> {
+    pub async fn browser_for(&self, host: &str) -> std::result::Result<BrowserLease, BrowserError> {
         self.browser(self.has_saved_session(host)).await
     }
 
     /// The browser on the saved profile (`saved`) or on a throwaway one,
     /// started on first use.
-    pub async fn browser(
-        &self,
-        saved: bool,
-    ) -> std::result::Result<Arc<BrowserSession>, BrowserError> {
-        let mut slots = self.browsers.lock().await;
-        let slot = if saved {
-            &mut slots.saved
+    pub async fn browser(&self, saved: bool) -> std::result::Result<BrowserLease, BrowserError> {
+        let mut slot = if saved {
+            self.browsers.saved.lock().await
         } else {
-            &mut slots.throwaway
+            self.browsers.throwaway.lock().await
         };
-        if let Some(session) = slot.as_ref()
-            && session.is_alive()
+        if let Some(running) = slot.as_ref()
+            && running.session.is_alive()
         {
-            return Ok(session.clone());
+            return Ok(BrowserLease {
+                session: running.session.clone(),
+                _using: running.users.clone().read_owned().await,
+            });
         }
         if let Some(dead) = slot.take() {
-            dead.close().await;
+            dead.session.close().await;
         }
         let settings = self.browser_settings(saved)?;
         let session = Arc::new(
             BrowserSession::launch(settings, self.guard.clone(), self.limiter.clone()).await?,
         );
-        *slot = Some(session.clone());
-        Ok(session)
+        let users = Arc::new(RwLock::new(()));
+        let lease = BrowserLease {
+            session: session.clone(),
+            _using: users.clone().read_owned().await,
+        };
+        *slot = Some(Slot { session, users });
+        Ok(lease)
+    }
+
+    /// Open a page in the browser on the saved profile (`saved`) or on a
+    /// throwaway one. A browser that dies meanwhile is started again, once.
+    pub(crate) async fn open_page(
+        &self,
+        saved: bool,
+        url: &Url,
+        request: &PageRequest,
+    ) -> std::result::Result<(crate::browser::RenderedPage, BrowserLease), BrowserError> {
+        let mut request = request.clone();
+        let mut restarted = false;
+        loop {
+            let session = self.browser(saved).await?;
+            let outcome = session.fetch_page(url, &request).await;
+            let turn = request.turn.take();
+            match outcome {
+                Ok(page) => return Ok((page, session)),
+                Err(BrowserError::HoldOver { for_turn }) => {
+                    // Whoever waits for the profile may have it meanwhile.
+                    drop(session);
+                    let mut wait = Duration::from_millis(250);
+                    if !for_turn {
+                        request.turn = turn;
+                    } else if let Some(host) = url.host_str() {
+                        // In line like everybody else, but without the
+                        // profile. Back in time to start the browser.
+                        let turn = self.limiter.take_turn(host).await;
+                        let lead = self
+                            .saved_hold
+                            .map_or(Duration::ZERO, |hold| (hold / 4).min(BROWSER_START));
+                        wait = turn
+                            .saturating_duration_since(std::time::Instant::now())
+                            .saturating_sub(lead);
+                        request.turn = Some(turn);
+                    }
+                    tracing::debug!(%url, for_turn, ?wait, "waiting without the saved profile");
+                    tokio::time::sleep(wait).await;
+                }
+                Err(e @ BrowserError::Timeout) => return Err(e),
+                Err(_) if !restarted && !session.is_alive() => restarted = true,
+                Err(e) => return Err(e),
+            }
+        }
     }
 
     fn cache_key(&self, target: &Url, opts: &FetchOptions) -> String {
         let material = json!({
-            "v": 2,
+            "v": 3,
             "url": target.as_str(),
             "mode": opts.mode.as_str(),
             "selectors": opts.selectors,
@@ -409,27 +577,38 @@ impl Scrapr {
     /// Fetch one URL. Never fails: problems are reported in the result's
     /// `status` and `error`.
     pub async fn fetch(&self, url: &str, opts: &FetchOptions) -> FetchResult {
+        match self.fetch_first(url, opts).await {
+            FirstStep::Done(result) => *result,
+            FirstStep::Heavy(rest) => self.fetch_rest(*rest, opts).await,
+        }
+    }
+
+    /// The first step of a fetch: the cache, then whatever plain HTTP can
+    /// do. What needs a browser is left for [`Scrapr::fetch_rest`], so a
+    /// caller with many URLs can limit the two separately.
+    pub(crate) async fn fetch_first(&self, url: &str, opts: &FetchOptions) -> FirstStep {
+        let done = |result: FetchResult| FirstStep::Done(Box::new(result));
         for s in &opts.selectors {
             if let Err(e) = s.validate() {
-                return FetchResult::failure(
+                return done(FetchResult::failure(
                     url,
                     Method::Static,
                     AdapterKind::Generic,
                     Status::Error,
                     e.to_string(),
-                );
+                ));
             }
         }
         let target = match parse_target_url(url) {
             Ok(u) => u,
             Err(e) => {
-                return FetchResult::failure(
+                return done(FetchResult::failure(
                     url,
                     Method::Static,
                     AdapterKind::Generic,
                     Status::Error,
                     format!("invalid URL: {e}"),
-                );
+                ));
             }
         };
 
@@ -441,25 +620,90 @@ impl Scrapr {
             match cache.get(&key, now_unix()).await {
                 Ok(Some(mut hit)) => {
                     hit.cached = true;
-                    return hit;
+                    return done(hit);
                 }
                 Ok(None) => {}
                 Err(e) => tracing::warn!("cache read failed: {e}"),
             }
         }
 
-        let mut result = self.fetch_uncached(&target, opts).await;
+        let heavy = |target: Url, after_static: Option<(Analysis, String)>| {
+            FirstStep::Heavy(Box::new(HeavyFetch {
+                target,
+                key: key.clone(),
+                after_static,
+            }))
+        };
+        let mut result = None;
+        if opts.adapters {
+            match adapters::route(&target) {
+                Route::Reddit if opts.mode != Mode::Browser => {
+                    result = self.fetch_reddit(&target, opts).await;
+                }
+                Route::Reddit | Route::Youtube(_) | Route::X(_) => return heavy(target, None),
+                Route::Generic => {}
+            }
+        }
+        let result = match result {
+            Some(result) => result,
+            None => match opts.mode {
+                Mode::Browser => return heavy(target, None),
+                Mode::Auto if self.begins_in_browser(target.host_str().unwrap_or(""), opts) => {
+                    return heavy(target, None);
+                }
+                Mode::Auto => {
+                    let st = self.fetch_static(&target, opts).await;
+                    if st.result.was_held_back()
+                        && self.begins_in_browser(target.host_str().unwrap_or(""), opts)
+                    {
+                        // The site turned a visitor away while this waited.
+                        return heavy(target, None);
+                    }
+                    match self.browser_reason(&target, &st) {
+                        Some(why) => return heavy(target, Some((st, why))),
+                        None => st.result,
+                    }
+                }
+                Mode::Static => self.fetch_generic(&target, opts).await,
+            },
+        };
+        done(self.finish(&key, result, opts).await)
+    }
+
+    /// The rest of a fetch that plain HTTP could not finish.
+    pub(crate) async fn fetch_rest(&self, rest: HeavyFetch, opts: &FetchOptions) -> FetchResult {
+        let result = match rest.after_static {
+            Some((st, why)) => {
+                self.browser_after_static(&rest.target, opts, st, &why)
+                    .await
+            }
+            None => self.fetch_uncached(&rest.target, opts).await,
+        };
+        self.finish(&rest.key, result, opts).await
+    }
+
+    /// Complete a fresh result and keep it in the cache if it is worth it.
+    async fn finish(&self, key: &str, mut result: FetchResult, opts: &FetchOptions) -> FetchResult {
         result.finalize();
 
+        // In a run, what a refusal or a failure spoiled is to be asked for
+        // again, now or when the run is resumed.
+        let spoiled = self.is_swarm()
+            && (result.refused.is_some() || result.try_again || result.was_held_back());
         if result.is_ok()
             && !result.stand_in
+            && !spoiled
             && opts.use_cache
             && let Some(cache) = &self.cache
         {
-            let ttl = opts.ttl_secs.unwrap_or(self.config.cache.ttl_secs);
+            let mut ttl = opts.ttl_secs.unwrap_or(self.config.cache.ttl_secs);
+            if result.adapter == AdapterKind::X && result.refused.is_some() {
+                // The rest can be had once x.com is asked again.
+                ttl = ttl.min(adapters::X_REFUSAL_MEMORY.as_secs());
+            }
             if ttl > 0
                 && let Err(e) = cache
-                    .put(&key, opts.mode.as_str(), &result, ttl, now_unix())
+                    .put(key, opts.mode.as_str(), &result, ttl, now_unix())
                     .await
             {
                 tracing::warn!("cache write failed: {e}");
@@ -514,9 +758,15 @@ impl Scrapr {
         let from_profile = match cached {
             Some(cookies) => cookies,
             None => {
-                let exported = match self.browser(true).await {
-                    Ok(session) => session.export_cookies(&site).await,
-                    Err(e) => Err(e),
+                let mut tries = if self.is_swarm() { 3 } else { 1 };
+                let exported = loop {
+                    tries -= 1;
+                    match self.browser(true).await {
+                        Ok(session) => break session.export_cookies(&site).await,
+                        // A run has time to wait for somebody who logs in.
+                        Err(BrowserError::ProfileBusy) if tries > 0 => {}
+                        Err(e) => break Err(e),
+                    }
                 };
                 match exported {
                     Ok(cookies) => {
@@ -581,8 +831,7 @@ impl Scrapr {
         }
         if st.result.status == Status::LoginRequired {
             // A saved login can only be used by the browser.
-            let host = target.host_str().unwrap_or("");
-            if self.has_saved_session(host) || !self.cookies.is_empty() {
+            if self.has_login_for(target, &st.result) {
                 return Some("login wall, retrying with the saved browser session".to_string());
             }
         }
@@ -606,11 +855,15 @@ impl Scrapr {
             Mode::Browser => self.fetch_browser(target, opts).await.result,
             Mode::Auto => {
                 let mut login_note = None;
-                if self.reads_with_login(target.host_str().unwrap_or("")) {
+                if self.begins_in_browser(target.host_str().unwrap_or(""), opts) {
                     let mut br = self.fetch_browser(target, opts).await.result;
                     // Only a refusal or a failure is worth a second try as
-                    // a visitor; the other answers would not change.
-                    if !matches!(br.status, Status::Blocked | Status::Error | Status::Timeout) {
+                    // a visitor; the other answers would not change. A swarm
+                    // run leaves a site that refuses alone, and tries again
+                    // later after a failure.
+                    if self.is_swarm()
+                        || !matches!(br.status, Status::Blocked | Status::Error | Status::Timeout)
+                    {
                         if br.is_ok() && br.viewed_as == ViewedAs::Visitor {
                             br.warn(
                                 "saved_login_unused: a login is saved for this site, but the page \
@@ -634,41 +887,80 @@ impl Scrapr {
                     st.result.warn(note);
                     return st.result;
                 }
-                let Some(why) = self.browser_reason(target, &st) else {
-                    return st.result;
-                };
-                tracing::info!(url = %target, "switching to the browser: {why}");
-                let br = self.fetch_browser(target, opts).await.result;
-                if br.is_ok() {
-                    let mut result = br;
-                    result.warn(format!("auto_browser: {why}"));
-                    return result;
-                }
-                let browser_note = format!(
-                    "browser_fallback_failed: {}: {}",
-                    br.status.as_str(),
-                    br.error.as_deref().unwrap_or("no details")
-                );
-                // The browser reached the site and got a definite answer:
-                // that answer is the more accurate one.
-                let browser_is_definite = br.http_status.is_some()
-                    && matches!(
-                        br.status,
-                        Status::LoginRequired | Status::Blocked | Status::NotFound
-                    );
-                if st.result.is_ok() || !browser_is_definite {
-                    let mut result = st.result;
-                    if let Some(reason) = st.js_shell {
-                        result.warn(format!("js_shell_suspected: {reason}"));
-                    }
-                    result.warn(browser_note);
-                    result
-                } else {
-                    let mut result = br;
-                    result.warn(format!("auto_browser: {why}"));
-                    result
+                match self.browser_reason(target, &st) {
+                    Some(why) => self.browser_after_static(target, opts, st, &why).await,
+                    None => st.result,
                 }
             }
+        }
+    }
+
+    /// Would the browser have a login for `target`, or for the site that a
+    /// request for it ended up at? The saved one is there only if it is for
+    /// the site of `target`.
+    fn has_login_for(&self, target: &Url, result: &FetchResult) -> bool {
+        self.sends_login(target.host_str().unwrap_or(""))
+            || Url::parse(&result.final_url)
+                .is_ok_and(|at| self.has_file_cookies(at.host_str().unwrap_or("")))
+    }
+
+    /// The browser's turn after plain HTTP was not enough (`why`): the
+    /// better of the two answers.
+    async fn browser_after_static(
+        &self,
+        target: &Url,
+        opts: &FetchOptions,
+        st: Analysis,
+        why: &str,
+    ) -> FetchResult {
+        tracing::info!(url = %target, "switching to the browser: {why}");
+        let br = self.fetch_browser(target, opts).await.result;
+        if br.is_ok() {
+            let mut result = br;
+            result.warn(format!("auto_browser: {why}"));
+            return result;
+        }
+        let browser_note = format!(
+            "browser_fallback_failed: {}: {}",
+            br.status.as_str(),
+            br.error.as_deref().unwrap_or("no details")
+        );
+        // The browser reached the site and got a definite answer: that
+        // answer is the more accurate one.
+        let browser_is_definite = br.http_status.is_some()
+            && matches!(
+                br.status,
+                Status::LoginRequired | Status::Blocked | Status::NotFound
+            );
+        let refused = matches!(st.result.status, Status::LoginRequired | Status::Blocked);
+        if self.is_swarm() && !browser_is_definite && !st.result.is_ok() && !refused {
+            // Not the site's last word: the run tries again later.
+            return br;
+        }
+        if st.result.is_ok() || !browser_is_definite {
+            // What the browser would have shown is missing. A run leaves the
+            // site alone or tries again, as if there were no result. A
+            // visitor's refusal is the site's last word unless there is a
+            // login to try, and a browser to try it with.
+            let mut result = st.result;
+            let has_login = self.has_login_for(target, &result);
+            let could_help = !refused || (has_login && find_chrome(&self.config.browser).is_some());
+            if browser_is_definite && br.status != Status::NotFound && br.http_status != Some(451) {
+                result.refused = Some(refusal_text(&br));
+                result.refused_at = Some(br.final_url);
+            }
+            result.try_again = !browser_is_definite
+                && could_help
+                && (br.status == Status::Timeout || br.http_status.is_none_or(is_passing_status));
+            if let Some(reason) = st.js_shell {
+                result.warn(format!("js_shell_suspected: {reason}"));
+            }
+            result.warn(browser_note);
+            result
+        } else {
+            let mut result = br;
+            result.warn(format!("auto_browser: {why}"));
+            result
         }
     }
 
@@ -688,24 +980,14 @@ impl Scrapr {
         let host = target.host_str().unwrap_or("").to_string();
         let request = PageRequest {
             wait_for: opts.wait_for.clone(),
+            visitor: self.asks_as_visitor(target, true),
             ..PageRequest::default()
         };
-        let mut attempt = 0;
-        let (page, session) = loop {
-            attempt += 1;
-            let session = match self.browser_for(&host).await {
-                Ok(s) => s,
-                Err(e) => return fail(Status::Error, e.to_string()),
-            };
-            match session.fetch_page(target, &request).await {
-                Ok(page) => break (page, session),
-                Err(BrowserError::Timeout) => {
-                    return fail(Status::Timeout, BrowserError::Timeout.to_string());
-                }
-                // The browser died under us: start a new one, once.
-                Err(_) if attempt == 1 && !session.is_alive() => continue,
-                Err(e) => return fail(Status::Error, e.to_string()),
-            }
+        let saved = self.has_saved_session(&host);
+        let (page, session) = match self.open_page(saved, target, &request).await {
+            Ok(opened) => opened,
+            Err(e @ BrowserError::Timeout) => return fail(Status::Timeout, e.to_string()),
+            Err(e) => return fail(Status::Error, e.to_string()),
         };
         let mut analysis = self.analyze_rendered(target, page, opts).await;
         if self.sends_login(&host) {
@@ -716,16 +998,49 @@ impl Scrapr {
     }
 
     /// Does a browser fetch from `host` carry a login of the user's?
-    fn sends_login(&self, host: &str) -> bool {
+    pub(crate) fn sends_login(&self, host: &str) -> bool {
         self.has_saved_session(host) || self.has_file_cookies(host)
     }
 
-    /// Does the cookie file hold cookies for the site of `host`?
-    fn has_file_cookies(&self, host: &str) -> bool {
+    /// Is this page, which no adapter takes, asked for without a login while
+    /// its site can be read in a better way: with a saved login, or by an
+    /// adapter?
+    fn asks_as_visitor(&self, url: &Url, by_browser: bool) -> bool {
+        let host = url.host_str().unwrap_or("");
+        !self.carries_login(host, by_browser)
+            && (self.has_saved_session(host) || adapters::has_adapter(&profile::site_key(host)))
+    }
+
+    /// Does a request to `host` carry a login of the user's? Plain HTTP does
+    /// not have the saved one.
+    pub(crate) fn carries_login(&self, host: &str, by_browser: bool) -> bool {
+        self.has_file_cookies(host) || (by_browser && self.has_saved_session(host))
+    }
+
+    /// Is an ordinary page of `host` asked for in the browser first? If a
+    /// login is saved for the site, also once it turned visitors away.
+    pub(crate) fn begins_in_browser(&self, host: &str, opts: &FetchOptions) -> bool {
+        match opts.mode {
+            Mode::Browser => true,
+            Mode::Auto => {
+                self.reads_with_login(host)
+                    || (self.limiter.is_closed_to_links(host) && self.has_saved_session(host))
+            }
+            Mode::Static => false,
+        }
+    }
+
+    /// Does the cookie file hold a login for the site of `host`? Where the
+    /// name of the session cookie is not known, any cookie may be it.
+    pub(crate) fn has_file_cookies(&self, host: &str) -> bool {
         let site = profile::site_key(host);
-        self.cookies
-            .iter()
-            .any(|c| profile::site_key(&c.domain) == site)
+        let names = crate::login::session_cookie_names(&site);
+        let now = now_unix();
+        self.cookies.iter().any(|c| {
+            profile::site_key(&c.domain) == site
+                && !c.is_expired(now)
+                && (names.is_empty() || (names.contains(&c.name) && !c.value.is_empty()))
+        })
     }
 
     /// Record who a page that was asked for with a login was served to.
@@ -747,6 +1062,7 @@ impl Scrapr {
     ) -> Analysis {
         let request = PageRequest {
             wait_for: opts.wait_for.clone(),
+            visitor: self.asks_as_visitor(target, true),
             ..PageRequest::default()
         };
         match session.fetch_page(target, &request).await {
@@ -827,7 +1143,11 @@ impl Scrapr {
 
     /// Fetch `target` with plain HTTP and analyze the response.
     pub(crate) async fn fetch_static(&self, target: &Url, opts: &FetchOptions) -> Analysis {
-        let resp = match self.http.get(target, &RequestOptions::default()).await {
+        let request = RequestOptions {
+            visitor: self.asks_as_visitor(target, false),
+            ..RequestOptions::default()
+        };
+        let resp = match self.http.get(target, &request).await {
             Ok(r) => r,
             Err(e) => {
                 let mut result =

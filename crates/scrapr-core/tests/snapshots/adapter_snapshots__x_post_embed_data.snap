@@ -28,7 +28,9 @@ expression: summary(&r)
       "url": "https://x.com/ada_example/status/1867998500877242593"
     },
     "replies": [],
+    "replies_error": null,
     "reply_stats": {
+      "nested": 0,
       "shown": 0,
       "total": null
     },

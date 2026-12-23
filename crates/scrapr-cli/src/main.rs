@@ -9,6 +9,8 @@ mod cli;
 mod cmd_config;
 mod cmd_crawl;
 mod cmd_login;
+mod cmd_serve;
+mod cmd_swarm;
 mod mcp;
 mod output;
 
@@ -222,9 +224,11 @@ async fn dispatch(cli: Cli) -> Result<u8, CliError> {
     match cli.command {
         Command::Fetch(args) => cmd_fetch(&cli.global, args).await,
         Command::Crawl(args) => cmd_crawl::run(&cli.global, args).await,
+        Command::Swarm { action } => cmd_swarm::dispatch(&cli.global, action).await,
         Command::Login(args) => cmd_login::login(&cli.global, args).await,
         Command::CheckLogin(args) => cmd_login::check(&cli.global, args).await,
         Command::Mcp => mcp::serve(&cli.global).await,
+        Command::Serve(args) => cmd_serve::run(&cli.global, args).await,
         Command::Config { action } => {
             let ctx = load_context(&cli.global)?;
             cmd_config::run(&ctx, &action)

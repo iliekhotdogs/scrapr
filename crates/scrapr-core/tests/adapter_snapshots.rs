@@ -376,3 +376,16 @@ fn youtube_video_without_captions_but_with_comments() {
     insta::assert_snapshot!("youtube_no_captions_markdown", r.markdown);
     insta::assert_json_snapshot!("youtube_no_captions_data", summary(&r));
 }
+
+/// The conversation as x.com hands it to its own page (synthetic, in the
+/// form seen on 2026-12-22).
+#[test]
+fn x_conversation_from_the_pages_own_data() {
+    let answers = [1, 2].map(|n| fixture(&format!("x/tweet_detail_{n}.json")));
+    let parsed =
+        scrapr_core::adapters::x_replies::parse_tweet_detail(&answers, "1867998500877242593")
+            .expect("the post is there");
+    let r = x::render(&parsed);
+    insta::assert_snapshot!("x_tweet_detail_markdown", r.markdown);
+    insta::assert_json_snapshot!("x_tweet_detail_data", summary(&r));
+}

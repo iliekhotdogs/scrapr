@@ -60,11 +60,13 @@ expression: summary(&r)
     },
     "replies": [
       {
+        "author": "crate_curious",
         "author_handle": "crate_curious",
         "author_name": "Crate Curious",
         "created_at": "2023-05-01T12:05:30Z",
         "id": "1653007734666166572",
         "lang": "en",
+        "likes": 8,
         "media": [],
         "metrics": {
           "bookmarks": 0,
@@ -73,17 +75,21 @@ expression: summary(&r)
           "reposts": 0,
           "views": 640
         },
+        "parent_id": null,
         "quoted_text": null,
         "text": "That explains why my CI got faster. Thanks!",
         "time_text": "May 1, 2023",
-        "url": "https://x.com/crate_curious/status/1653007734666166572"
+        "url": "https://x.com/crate_curious/status/1653007734666166572",
+        "views": 640
       },
       {
+        "author": "lockfile_larry",
         "author_handle": "lockfile_larry",
         "author_name": "Larry",
         "created_at": "2023-05-01T13:15:00Z",
         "id": "1653025224913846672",
         "lang": "en",
+        "likes": 5,
         "media": [],
         "metrics": {
           "bookmarks": 0,
@@ -92,13 +98,17 @@ expression: summary(&r)
           "reposts": 1,
           "views": 410
         },
+        "parent_id": null,
         "quoted_text": null,
         "text": "Worth adding: private registries have to opt in on their side.",
         "time_text": "May 1, 2023",
-        "url": "https://x.com/lockfile_larry/status/1653025224913846672"
+        "url": "https://x.com/lockfile_larry/status/1653025224913846672",
+        "views": 410
       }
     ],
+    "replies_error": null,
     "reply_stats": {
+      "nested": 0,
       "shown": 2,
       "total": 12
     },

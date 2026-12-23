@@ -21,22 +21,16 @@ impl Cache {
             .create_if_missing(true)
             .journal_mode(SqliteJournalMode::Wal)
             .busy_timeout(Duration::from_secs(5));
-        let pool = SqlitePoolOptions::new()
-            .max_connections(4)
-            .connect_with(opts)
-            .await?;
-        sqlx::query(
-            "CREATE TABLE IF NOT EXISTS cache (
+        let schema = "CREATE TABLE IF NOT EXISTS cache (
                 key        TEXT PRIMARY KEY,
                 url        TEXT NOT NULL,
                 mode       TEXT NOT NULL,
                 stored_at  INTEGER NOT NULL,
                 expires_at INTEGER NOT NULL,
                 body       TEXT NOT NULL
-            )",
-        )
-        .execute(&pool)
-        .await?;
+            )";
+        let pool = SqlitePoolOptions::new().max_connections(4);
+        let pool = crate::sqlite::open(pool, opts, &[schema]).await?;
         Ok(Self { pool })
     }
 

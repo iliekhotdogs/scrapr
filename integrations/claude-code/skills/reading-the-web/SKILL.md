@@ -14,6 +14,7 @@ scrapr's MCP tools return a page as clean, cited JSON with a `status` field.
 | Any other page: articles, docs, X posts, Instagram, shops | `fetch` |
 | Specific parts of a page (CSS selectors, fields) | `extract` |
 | Several pages of one site, following links | `crawl` |
+| A long list of URLs, in the background | `swarm_start`, then `swarm_status` and `swarm_results` |
 
 Long pages come back in chunks: when the result has `paging`, call again with
 `start_char` set to its `next_start_char`.
@@ -30,6 +31,9 @@ Long pages come back in chunks: when the result has `paging`, call again with
 `viewed_as` says whose view a page is: `visitor` or `logged_in` (the user's
 saved login), or `unknown`. A visitor's page on a site with logins may be cut
 down.
+
+For an X post, `data.replies_error` says why replies are missing. If it is not
+null, do not say that nobody replied.
 
 PDFs work with `fetch`. scrapr does not search the web: use a search tool.
 

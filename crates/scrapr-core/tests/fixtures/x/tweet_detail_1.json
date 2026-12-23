@@ -1,0 +1,386 @@
+{
+ "data": {
+  "threaded_conversation_with_injections_v2": {
+   "id": "x",
+   "instructions": [
+    {
+     "__typename": "TimelineClearCache"
+    },
+    {
+     "__typename": "TimelineAddEntries",
+     "entries": [
+      {
+       "entry_id": "tweet-1867998500877242593",
+       "content": {
+        "__typename": "TimelineTimelineItem",
+        "itemContent": {
+         "__typename": "TimelineTweet",
+         "tweet_results": {
+          "rest_id": "1867998500877242593",
+          "result": {
+           "__typename": "Tweet",
+           "rest_id": "1867998500877242593",
+           "core": {
+            "user_results": {
+             "result": {
+              "__typename": "User",
+              "core": {
+               "name": "Ada Example 🌊",
+               "screen_name": "ada_example"
+              },
+              "rest_id": "9242593"
+             }
+            }
+           },
+           "counts": {
+            "bookmark_count": 61,
+            "favorite_count": 1204,
+            "quote_count": 0,
+            "reply_count": 4,
+            "retweet_count": 88
+           },
+           "details": {
+            "created_at_ms": 1734200523000,
+            "display_text_range": [
+             0,
+             175
+            ],
+            "full_text": "The tide tables for the harbour are finally machine readable.\n\nTwo years of asking, one afternoon of parsing. Notes: https://t.co/Fx1eXaMp1e (thanks @harbour_office) #opendata https://t.co/PicTure001"
+           },
+           "legacy": {
+            "lang": "en"
+           },
+           "media_entities2": [
+            {
+             "__typename": "ApiMediaEntity",
+             "type": "photo",
+             "media_url_https": "https://pbs.twimg.com/media/TideTable01.jpg",
+             "ext_alt_text": "A table of high and low water times"
+            }
+           ],
+           "url_entities": [
+            {
+             "url": "https://t.co/Fx1eXaMp1e",
+             "expanded_url": "https://example.org/tide-notes/2024",
+             "display_url": "example.org/tide-notes…"
+            }
+           ],
+           "mention_entities": [],
+           "views": {
+            "count": "48211"
+           }
+          }
+         }
+        }
+       }
+      },
+      {
+       "entry_id": "conversationthread-1868001000000000001",
+       "content": {
+        "__typename": "TimelineTimelineModule",
+        "display_type": "VerticalConversation",
+        "items": [
+         {
+          "entry_id": "conversationthread-1868001000000000001-tweet-1868001000000000001",
+          "item": {
+           "__typename": "TimelineTimelineItem",
+           "itemContent": {
+            "__typename": "TimelineTweet",
+            "tweet_results": {
+             "rest_id": "1868001000000000001",
+             "result": {
+              "__typename": "Tweet",
+              "rest_id": "1868001000000000001",
+              "core": {
+               "user_results": {
+                "result": {
+                 "__typename": "User",
+                 "core": {
+                  "name": "Bo",
+                  "screen_name": "bo_reader"
+                 },
+                 "rest_id": "9000001"
+                }
+               }
+              },
+              "counts": {
+               "bookmark_count": 0,
+               "favorite_count": 12,
+               "quote_count": 0,
+               "reply_count": 1,
+               "retweet_count": 0
+              },
+              "details": {
+               "created_at_ms": 1734201123000,
+               "display_text_range": [
+                13,
+                62
+               ],
+               "full_text": "@ada_example Does it cover January too? &gt; asking for a boat"
+              },
+              "legacy": {
+               "lang": "en"
+              },
+              "media_entities2": [],
+              "url_entities": [],
+              "mention_entities": [],
+              "reply_to_results": {
+               "__typename": "TweetResults",
+               "rest_id": "1867998500877242593"
+              },
+              "views": {
+               "count": "903"
+              }
+             }
+            }
+           }
+          }
+         },
+         {
+          "entry_id": "conversationthread-1868001000000000001-tweet-1868001000000000002",
+          "item": {
+           "__typename": "TimelineTimelineItem",
+           "itemContent": {
+            "__typename": "TimelineTweet",
+            "tweet_results": {
+             "rest_id": "1868001000000000002",
+             "result": {
+              "__typename": "Tweet",
+              "rest_id": "1868001000000000002",
+              "core": {
+               "user_results": {
+                "result": {
+                 "__typename": "User",
+                 "core": {
+                  "name": "Ada Example 🌊",
+                  "screen_name": "ada_example"
+                 },
+                 "rest_id": "9000002"
+                }
+               }
+              },
+              "counts": {
+               "bookmark_count": 0,
+               "favorite_count": 4,
+               "quote_count": 0,
+               "reply_count": 0,
+               "retweet_count": 0
+              },
+              "details": {
+               "created_at_ms": 1734201423000,
+               "display_text_range": [
+                11,
+                21
+               ],
+               "full_text": "@bo_reader Next week."
+              },
+              "legacy": {
+               "lang": "en"
+              },
+              "media_entities2": [],
+              "url_entities": [],
+              "mention_entities": [],
+              "reply_to_results": {
+               "__typename": "TweetResults",
+               "rest_id": "1868001000000000001"
+              },
+              "views": {
+               "count": "310"
+              }
+             }
+            }
+           }
+          }
+         }
+        ]
+       }
+      },
+      {
+       "entry_id": "promoted-tweet-1868009000000000001-aa",
+       "content": {
+        "__typename": "TimelineTimelineItem",
+        "itemContent": {
+         "promoted_metadata": {
+          "x": 1
+         },
+         "tweet_results": {
+          "result": {
+           "__typename": "Tweet",
+           "rest_id": "1868009000000000001",
+           "core": {
+            "user_results": {
+             "result": {
+              "__typename": "User",
+              "core": {
+               "name": "An Advertiser",
+               "screen_name": "buy_now"
+              },
+              "rest_id": "9000001"
+             }
+            }
+           },
+           "counts": {
+            "bookmark_count": 0,
+            "favorite_count": 3,
+            "quote_count": 0,
+            "reply_count": 0,
+            "retweet_count": 0
+           },
+           "details": {
+            "created_at_ms": 1734200523000,
+            "display_text_range": [
+             0,
+             14
+            ],
+            "full_text": "BUY-NOW-MARKER"
+           },
+           "legacy": {
+            "lang": "en"
+           },
+           "media_entities2": [],
+           "url_entities": [],
+           "mention_entities": []
+          }
+         }
+        }
+       }
+      },
+      {
+       "entry_id": "conversationthread-1868001000000000003",
+       "content": {
+        "__typename": "TimelineTimelineModule",
+        "display_type": "VerticalConversation",
+        "items": [
+         {
+          "entry_id": "conversationthread-1868001000000000003-tweet-1868001000000000003",
+          "item": {
+           "__typename": "TimelineTimelineItem",
+           "itemContent": {
+            "__typename": "TimelineTweet",
+            "tweet_results": {
+             "rest_id": "1868001000000000003",
+             "result": {
+              "__typename": "Tweet",
+              "rest_id": "1868001000000000003",
+              "core": {
+               "user_results": {
+                "result": {
+                 "__typename": "User",
+                 "core": {
+                  "name": "Cy",
+                  "screen_name": "cy_sails"
+                 },
+                 "rest_id": "9000003"
+                }
+               }
+              },
+              "counts": {
+               "bookmark_count": 0,
+               "favorite_count": 0,
+               "quote_count": 0,
+               "reply_count": 0,
+               "retweet_count": 0
+              },
+              "details": {
+               "created_at_ms": 1734201723000,
+               "display_text_range": [
+                13,
+                58
+               ],
+               "full_text": "@ada_example Worth reading next to https://t.co/ChArT00001"
+              },
+              "legacy": {
+               "lang": "en"
+              },
+              "media_entities2": [],
+              "url_entities": [
+               {
+                "url": "https://t.co/ChArT00001",
+                "expanded_url": "https://charts.example.net/north?sheet=4",
+                "display_url": "charts.example.net/north?sheet=4"
+               }
+              ],
+              "mention_entities": [],
+              "reply_to_results": {
+               "__typename": "TweetResults",
+               "rest_id": "1867998500877242593"
+              }
+             }
+            }
+           }
+          }
+         }
+        ]
+       }
+      },
+      {
+       "entry_id": "tweetdetailrelatedtweets-1",
+       "content": {
+        "__typename": "TimelineTimelineModule",
+        "items": [
+         {
+          "entry_id": "tweetdetailrelatedtweets-1-tweet-1868009000000000002",
+          "item": {
+           "__typename": "TimelineTimelineItem",
+           "itemContent": {
+            "__typename": "TimelineTweet",
+            "tweet_results": {
+             "rest_id": "1868009000000000002",
+             "result": {
+              "__typename": "Tweet",
+              "rest_id": "1868009000000000002",
+              "core": {
+               "user_results": {
+                "result": {
+                 "__typename": "User",
+                 "core": {
+                  "name": "Somebody",
+                  "screen_name": "someone_else"
+                 },
+                 "rest_id": "9000002"
+                }
+               }
+              },
+              "counts": {
+               "bookmark_count": 0,
+               "favorite_count": 3,
+               "quote_count": 0,
+               "reply_count": 0,
+               "retweet_count": 0
+              },
+              "details": {
+               "created_at_ms": 1734200523000,
+               "display_text_range": [
+                0,
+                16
+               ],
+               "full_text": "UNRELATED-MARKER"
+              },
+              "legacy": {
+               "lang": "en"
+              },
+              "media_entities2": [],
+              "url_entities": [],
+              "mention_entities": []
+             }
+            }
+           }
+          }
+         }
+        ]
+       }
+      },
+      {
+       "entry_id": "cursor-bottom-PAGE2",
+       "content": {
+        "__typename": "TimelineTimelineCursor",
+        "cursor_type": "Bottom",
+        "value": "PAGE2"
+       }
+      }
+     ]
+    }
+   ]
+  }
+ }
+}

@@ -655,6 +655,19 @@ impl Refusal {
     }
 }
 
+/// Is this reason for a refusal about what was asked for, so that the rest of
+/// Reddit may still be readable?
+pub(crate) fn is_about_the_content(reason: &str) -> bool {
+    [
+        "this community is private",
+        "this community is quarantined",
+        "this community is gated",
+        "age-gated",
+    ]
+    .iter()
+    .any(|start| reason.starts_with(start))
+}
+
 /// Classify a response that is not usable JSON content.
 ///
 /// `body` is the response text and `final_url` where the request ended up
@@ -1305,7 +1318,7 @@ mod tests {
             r#"{"reason":"private","message":"Forbidden","error":403}"#,
         );
         assert_eq!(r.status, Status::LoginRequired);
-        assert!(r.reason.contains("private"));
+        assert!(is_about_the_content(&r.reason), "{}", r.reason);
         assert!(r.login_could_help());
 
         let r = classify_refusal(
@@ -1356,7 +1369,14 @@ mod tests {
         let gate = u("https://old.reddit.com/over18?dest=https%3A%2F%2Fold.reddit.com%2Fr%2Fx%2F");
         let r = classify_refusal(200, &gate, "<html>over 18?</html>");
         assert_eq!(r.status, Status::LoginRequired);
-        assert!(r.reason.contains("age-gated"));
+        assert!(is_about_the_content(&r.reason), "{}", r.reason);
+        for reason in ["quarantined", "gated"] {
+            let body = format!(r#"{{"reason":"{reason}","message":"Forbidden","error":403}}"#);
+            let r = classify_refusal(403, &json_url, &body);
+            assert!(is_about_the_content(&r.reason), "{}", r.reason);
+        }
+        let r = classify_refusal(403, &json_url, "");
+        assert!(!is_about_the_content(&r.reason), "{}", r.reason);
 
         assert_eq!(classify_refusal(500, &json_url, "").status, Status::Error);
         assert_eq!(

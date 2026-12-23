@@ -1,6 +1,6 @@
 [package]
 name = "scrapr-cli"
-description = "scrapr command line tool and MCP server"
+description = "scrapr command line tool, MCP server and local HTTP API"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -14,8 +14,10 @@ path = "src/main.rs"
 
 [dependencies]
 scrapr-core = { path = "../scrapr-core" }
+axum.workspace = true
 clap.workspace = true
 csv.workspace = true
+getrandom.workspace = true
 rmcp.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -26,6 +28,7 @@ url.workspace = true
 
 [dev-dependencies]
 libtest-mimic.workspace = true
+reqwest.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
 wiremock.workspace = true

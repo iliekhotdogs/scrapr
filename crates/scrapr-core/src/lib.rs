@@ -28,6 +28,8 @@ pub mod procguard;
 pub mod profile;
 pub mod rate;
 pub mod result;
+mod sqlite;
+pub mod swarm;
 pub mod sysenv;
 
 pub use config::{Config, Paths};
@@ -37,3 +39,4 @@ pub use error::{Result, ScraprError};
 pub use extract::{Selection, SelectorSpec};
 pub use login::{LoginCheck, LoginState, Site, known_site_names, resolve_site};
 pub use result::{AdapterKind, FetchResult, Link, Method, Status, ViewedAs};
+pub use swarm::{Swarm, SwarmOptions};

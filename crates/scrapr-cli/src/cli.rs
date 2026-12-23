@@ -1,6 +1,7 @@
 //! Command line definition.
 
 use clap::{ArgAction, Args, Parser, Subcommand, ValueEnum};
+use scrapr_core::swarm::JobFilter;
 use std::path::PathBuf;
 
 const AFTER_HELP: &str = "\
@@ -85,17 +86,31 @@ pub enum Command {
     Fetch(FetchArgs),
     /// Follow links from a page and fetch what they lead to
     Crawl(CrawlArgs),
+    /// Fetch many URLs at once in the background; the run can be watched, cancelled and resumed
+    Swarm {
+        #[command(subcommand)]
+        action: SwarmCommand,
+    },
     /// Open a browser window to log in to a site by hand; the session is saved
     Login(LoginArgs),
     /// Report whether the saved browser session is logged in to a site
     CheckLogin(CheckLoginArgs),
     /// Run as an MCP server on stdin/stdout (for Hermes and other MCP clients)
     Mcp,
+    /// Run as an HTTP API on 127.0.0.1, with the same tools as the MCP server
+    Serve(ServeArgs),
     /// Show or create the configuration
     Config {
         #[command(subcommand)]
         action: ConfigAction,
     },
+}
+
+#[derive(Args, Debug)]
+pub struct ServeArgs {
+    /// Port to listen on (0 picks a free one)
+    #[arg(long, default_value_t = 8787)]
+    pub port: u16,
 }
 
 #[derive(ValueEnum, Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -266,6 +281,133 @@ pub struct CrawlArgs {
     /// Output format
     #[arg(short, long, value_enum, default_value_t = CrawlFormat::Json)]
     pub format: CrawlFormat,
+
+    /// Write the output to a file instead of stdout
+    #[arg(short, long, value_name = "FILE")]
+    pub output: Option<PathBuf>,
+
+    /// Print JSON on one line
+    #[arg(long)]
+    pub compact: bool,
+}
+
+#[derive(Subcommand, Debug, Clone)]
+pub enum SwarmCommand {
+    /// Start fetching a list of URLs and print the run's id at once
+    Run(SwarmRunArgs),
+    /// Show how a run stands (without an id: the latest runs)
+    Status {
+        /// The run's id, as `swarm run` printed it
+        #[arg(value_name = "RUN")]
+        run: Option<String>,
+    },
+    /// Stop a run; what it has fetched is kept
+    Cancel {
+        /// The run's id
+        #[arg(value_name = "RUN")]
+        run: String,
+    },
+    /// Go on with a run that was interrupted, cancelled or paused by a site
+    Resume {
+        /// The run's id
+        #[arg(value_name = "RUN")]
+        run: String,
+
+        /// Wait until the run has ended
+        #[arg(long)]
+        wait: bool,
+    },
+    /// Print what a run has fetched so far, in the order it was fetched
+    Results(SwarmResultsArgs),
+    /// The process that does the work of a run
+    #[command(hide = true)]
+    Work { run: String },
+}
+
+#[derive(Args, Debug, Clone, Default)]
+pub struct SwarmRunArgs {
+    /// URLs to fetch (duplicates are fetched once)
+    #[arg(value_name = "URL", required_unless_present = "file")]
+    pub urls: Vec<String>,
+
+    /// Read more URLs from this file, one per line (- for stdin)
+    #[arg(long, value_name = "FILE")]
+    pub file: Option<PathBuf>,
+
+    /// Plain HTTP fetches at the same time, 1 to 64 (the per-domain rate limit still applies)
+    #[arg(short, long, default_value_t = 16, value_name = "N")]
+    pub workers: usize,
+
+    /// Browser tabs at the same time, 1 to 4
+    #[arg(long, default_value_t = 2, value_name = "N")]
+    pub tabs: usize,
+
+    /// Tries per URL when it times out or the server fails, 1 to 3
+    #[arg(long, default_value_t = 2, value_name = "N")]
+    pub attempts: u32,
+
+    /// Wait until the run has ended and print how it went
+    #[arg(long)]
+    pub wait: bool,
+
+    #[command(flatten)]
+    pub page: PageArgs,
+}
+
+#[derive(ValueEnum, Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SwarmFormat {
+    /// One object: the run's status and up to --max results
+    #[default]
+    Json,
+    /// One result per line, all of them unless --max is given
+    Jsonl,
+}
+
+#[derive(ValueEnum, Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum JobState {
+    /// Every URL with a result, whatever its status
+    #[default]
+    Finished,
+    Ok,
+    Failed,
+    /// Set aside because the site refused
+    Paused,
+    Cancelled,
+}
+
+impl From<JobState> for JobFilter {
+    fn from(state: JobState) -> Self {
+        match state {
+            JobState::Finished => JobFilter::Finished,
+            JobState::Ok => JobFilter::Ok,
+            JobState::Failed => JobFilter::Failed,
+            JobState::Paused => JobFilter::Paused,
+            JobState::Cancelled => JobFilter::Cancelled,
+        }
+    }
+}
+
+#[derive(Args, Debug, Clone, Default)]
+pub struct SwarmResultsArgs {
+    /// The run's id
+    #[arg(value_name = "RUN")]
+    pub run: String,
+
+    /// Go on after this position (`next_after` of the last answer, or a result's `seq`)
+    #[arg(long, default_value_t = 0, value_name = "SEQ")]
+    pub after: i64,
+
+    /// Most results to print (default for json: 100)
+    #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..))]
+    pub max: Option<u32>,
+
+    /// Only the URLs in this state
+    #[arg(long, value_enum, default_value_t = JobState::Finished)]
+    pub state: JobState,
+
+    /// Output format
+    #[arg(short, long, value_enum, default_value_t = SwarmFormat::Json)]
+    pub format: SwarmFormat,
 
     /// Write the output to a file instead of stdout
     #[arg(short, long, value_name = "FILE")]

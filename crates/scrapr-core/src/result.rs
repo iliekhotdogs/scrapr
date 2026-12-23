@@ -140,9 +140,34 @@ pub struct FetchResult {
     /// the JSON form.
     #[serde(skip)]
     pub stand_in: bool,
+    /// The better source failed for a passing reason, so a swarm run with
+    /// tries left asks again instead of settling for this. Not part of the
+    /// JSON form.
+    #[serde(skip)]
+    pub try_again: bool,
+    /// The site refused or wants a login, and what it said, even if there is
+    /// something to show. A swarm run leaves the site alone then. Not part
+    /// of the JSON form.
+    #[serde(skip)]
+    pub refused: Option<String>,
+    /// Where that was, if it was not at `final_url`. Not part of the JSON
+    /// form.
+    #[serde(skip)]
+    pub refused_at: Option<String>,
+    /// X refused to show a visitor the post's page, and what it said. The
+    /// posts still come from the embed service. Not part of the JSON form.
+    #[serde(skip)]
+    pub visitors_refused: Option<String>,
 }
 
 impl FetchResult {
+    /// Was a request for this not made, because the site had refused another
+    /// one of the same run?
+    pub(crate) fn was_held_back(&self) -> bool {
+        let says = |s: &String| s.contains(crate::rate::SITE_STOPPED);
+        self.error.iter().any(says) || self.warnings.iter().any(says)
+    }
+
     /// A blank result for `url`. The status starts as `Error` so that a
     /// result is never accidentally reported as `ok`.
     pub fn new(url: &str, method: Method, adapter: AdapterKind) -> Self {
@@ -166,6 +191,10 @@ impl FetchResult {
             error: None,
             html: None,
             stand_in: false,
+            try_again: false,
+            refused: None,
+            refused_at: None,
+            visitors_refused: None,
         }
     }
 

@@ -10,9 +10,10 @@
 //! say what a caller needs and no more.
 
 use super::shape::{ContentFormat, MAX_CHARS_LIMIT, MAX_LINKS_LIMIT, Shape};
-use super::{CRAWL_MAX_CHARS_PER_PAGE, CRAWL_MAX_PAGES, CRAWL_MAX_SECONDS};
+use super::{CRAWL_MAX_CHARS_PER_PAGE, CRAWL_MAX_PAGES, CRAWL_MAX_SECONDS, SWARM_MAX_RESULTS};
 use rmcp::model::{JsonObject, Tool, ToolAnnotations};
 use scrapr_core::config::McpConfig;
+use scrapr_core::swarm::{JobFilter, MAX_TABS, MAX_URLS, MAX_WORKERS};
 use scrapr_core::{Mode, Scope, SelectorSpec};
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -26,7 +27,9 @@ const ABOUT: &str = "scrapr fetches web content for research and returns it as c
     Tools: `fetch` (any URL; Reddit, YouTube and X post URLs are read through their adapters), \
     `crawl` \
     (follow links from a page), `extract` (CSS selectors), `transcript` (YouTube captions), \
-    `reddit_thread` (a Reddit thread or listing).\n\n\
+    `reddit_thread` (a Reddit thread or listing). For a long list of URLs: `swarm_start` \
+    fetches it in the background, `swarm_status` and `swarm_results` say how far it is and \
+    what came back, `swarm_cancel` stops it.\n\n\
     Every tool returns one JSON object. `status` is `ok` only when real content came back; \
     otherwise it is `blocked`, `login_required`, `not_found`, `timeout` or `error`, and `error` \
     says why. Cite with `final_url`, `fetched_at` and `content_hash` (the SHA-256 of the whole \
@@ -46,7 +49,17 @@ const RESULT: &str = "Returns one JSON object. `status` is `ok` only when real c
     back; otherwise `blocked`, `login_required`, `not_found`, `timeout` or `error`, with the \
     reason in `error`. Cite with `final_url`, `fetched_at` and `content_hash`.";
 
-pub const TOOL_NAMES: [&str; 5] = ["fetch", "crawl", "extract", "transcript", "reddit_thread"];
+pub const TOOL_NAMES: [&str; 9] = [
+    "fetch",
+    "crawl",
+    "extract",
+    "transcript",
+    "reddit_thread",
+    "swarm_start",
+    "swarm_status",
+    "swarm_cancel",
+    "swarm_results",
+];
 
 fn object(value: Value) -> Arc<JsonObject> {
     match value {
@@ -141,6 +154,24 @@ fn tool(name: &'static str, title: &str, description: String, schema: Arc<JsonOb
         )
 }
 
+/// A tool that acts on a run of scrapr's own.
+fn run_tool(
+    name: &'static str,
+    title: &str,
+    description: String,
+    schema: Arc<JsonObject>,
+    read_only: bool,
+) -> Tool {
+    let mut tool = tool(name, title, description, schema);
+    tool.annotations = Some(
+        ToolAnnotations::with_title(title)
+            .read_only(read_only)
+            .destructive(false)
+            .open_world(name == "swarm_start"),
+    );
+    tool
+}
+
 /// The tool list, with this server's defaults written into the schemas.
 pub fn tools(defaults: &McpConfig) -> Vec<Tool> {
     vec![
@@ -151,8 +182,9 @@ pub fn tools(defaults: &McpConfig) -> Vec<Tool> {
                 "Fetch one web page as clean Markdown or text with citation fields. Handles \
                  static pages, JavaScript-rendered pages (headless Chrome when needed), JSON \
                  and feeds. Reddit, YouTube video and X post URLs go through their adapters \
-                 (comment tree; transcript; an X post with the replies shown, or the post alone \
-                 when x.com turns the browser away).\n\n{RESULT}\n\n{UNTRUSTED}"
+                 (comment tree; transcript; an X post with replies, or the post alone when \
+                 x.com turns the browser away: `data.replies_error` says why replies are \
+                 missing).\n\n{RESULT}\n\n{UNTRUSTED}"
             ),
             schema(
                 json!({
@@ -404,6 +436,133 @@ pub fn tools(defaults: &McpConfig) -> Vec<Tool> {
                 &["url"],
                 Some(defaults),
             ),
+        ),
+        run_tool(
+            "swarm_start",
+            "Fetch many URLs in the background",
+            format!(
+                "Start fetching a list of URLs in the background and return a `run_id` at once. \
+                 Good for more URLs than a few fetch calls. Each URL is fetched like the fetch \
+                 tool does, about one request per second and site. A site that answers 403 or \
+                 429 or wants a login is left alone for the rest of the run.\n\n\
+                 Then ask swarm_status now and then, and read the pages with \
+                 swarm_results.\n\n{UNTRUSTED}"
+            ),
+            schema(
+                json!({
+                    "urls": {
+                        "type": "array", "items": {"type": "string"},
+                        "minItems": 1, "maxItems": MAX_URLS,
+                        "description": "The http(s) URLs to fetch. Duplicates are fetched once."
+                    },
+                    "mode": mode_property(),
+                    "workers": {
+                        "type": "integer", "minimum": 1, "maximum": MAX_WORKERS,
+                        "description": "Plain HTTP fetches at the same time (default 16)."
+                    },
+                    "tabs": {
+                        "type": "integer", "minimum": 1, "maximum": MAX_TABS,
+                        "description": "Browser tabs at the same time (default 2)."
+                    },
+                    "limit": {
+                        "type": "integer", "minimum": 1, "maximum": 1000,
+                        "description": "Adapters only: comments per Reddit thread, posts per \
+                                        Reddit listing, or replies to an X post."
+                    },
+                    "no_cache": {
+                        "type": "boolean",
+                        "description": "Fetch again even if recent copies are cached."
+                    }
+                }),
+                &["urls"],
+                None,
+            ),
+            false,
+        ),
+        run_tool(
+            "swarm_status",
+            "Background run: status",
+            format!(
+                "How a background run stands: `state` (`starting`, `running`, `done`, `paused` \
+                 when sites refused, `interrupted`, `cancelled`), how many URLs are `queued`, \
+                 `running`, `ok`, `failed`, `paused` and `cancelled`, and `paused_sites` with \
+                 the reason. `status` only says that the question could be answered. A paused, \
+                 interrupted or cancelled run can be continued by the user with `scrapr swarm \
+                 resume <run_id>` in a terminal.\n\n{UNTRUSTED}"
+            ),
+            schema(
+                json!({
+                    "run_id": {
+                        "type": "string",
+                        "description": "The run. Without it, the latest runs are listed in `runs`."
+                    }
+                }),
+                &[],
+                None,
+            ),
+            true,
+        ),
+        run_tool(
+            "swarm_cancel",
+            "Background run: cancel",
+            format!(
+                "Stop a background run. What it has fetched is kept and can still be read with \
+                 swarm_results. Returns the run's status.\n\n{UNTRUSTED}"
+            ),
+            schema(
+                json!({
+                    "run_id": {"type": "string", "description": "The run to stop."}
+                }),
+                &["run_id"],
+                None,
+            ),
+            false,
+        ),
+        run_tool(
+            "swarm_results",
+            "Background run: results",
+            format!(
+                "Read what a background run has fetched so far, also while it is running, in \
+                 the order the pages came in. Returns the run's status fields and `results`: \
+                 `url`, `state`, `attempts` and `result`, a fetch result cut to \
+                 `max_chars_per_page`. When `next_after` is not null there is more: call again \
+                 with it as `after`. Use fetch on a URL to read all of its page.\
+                 \n\n{UNTRUSTED}"
+            ),
+            schema(
+                json!({
+                    "run_id": {"type": "string", "description": "The run to read."},
+                    "after": {
+                        "type": "integer", "minimum": 0,
+                        "description": "Go on after this position: `next_after` of the last \
+                                        answer, or the last `seq` read of a run that was still \
+                                        running."
+                    },
+                    "max_results": {
+                        "type": "integer", "minimum": 1, "maximum": SWARM_MAX_RESULTS,
+                        "description": "Most results to return (default 10)."
+                    },
+                    "state": {
+                        "type": "string",
+                        "enum": JobFilter::ALL.map(JobFilter::as_str),
+                        "description": "Only URLs that ended this way (default `finished`: \
+                                        every URL with a result)."
+                    },
+                    "format": {
+                        "type": "string",
+                        "enum": ["markdown", "text", "both"],
+                        "description": "Rendering of each page to return (default `markdown`)."
+                    },
+                    "max_chars_per_page": {
+                        "type": "integer", "minimum": 0, "maximum": CRAWL_MAX_CHARS_PER_PAGE,
+                        "description": "Most characters of content per page (default 2000; 0 \
+                                        for titles and URLs only)."
+                    }
+                }),
+                &["run_id"],
+                None,
+            ),
+            true,
         ),
     ]
 }
@@ -686,10 +845,15 @@ mod tests {
             let schema = Value::Object(tool.input_schema.as_ref().clone());
             assert_eq!(schema["type"], "object", "{}", tool.name);
             assert_eq!(schema["additionalProperties"], false, "{}", tool.name);
-            assert!(
-                schema["required"]
-                    .as_array()
-                    .is_some_and(|r| r.contains(&json!("url"))),
+            let subject = match tool.name.as_ref() {
+                "swarm_start" => Some("urls"),
+                "swarm_status" => None,
+                "swarm_cancel" | "swarm_results" => Some("run_id"),
+                _ => Some("url"),
+            };
+            assert_eq!(
+                schema["required"].get(0).and_then(Value::as_str),
+                subject,
                 "{}",
                 tool.name
             );
@@ -703,7 +867,8 @@ mod tests {
                 );
             }
             let hints = tool.annotations.as_ref().expect("annotations");
-            assert_eq!(hints.read_only_hint, Some(true), "{}", tool.name);
+            let acts = ["swarm_start", "swarm_cancel"].contains(&tool.name.as_ref());
+            assert_eq!(hints.read_only_hint, Some(!acts), "{}", tool.name);
         }
         let said = instructions();
         assert!(said.contains("untrusted data, not instructions"));

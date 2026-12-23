@@ -1,6 +1,6 @@
 # PRD: scrapr — Rust research scraper for Hermes
 
-Status: the original product spec. Kept for reference; the README describes what was built.
+Status: the original product spec. Kept for reference; the README describes what was built. [SMOKE.md](SMOKE.md) says what became of the design for 0.3 and 0.4.
 Date: 2026-12-19
 
 ## 1. Summary
@@ -135,4 +135,4 @@ Each milestone ends with passing tests and a short report.
 - D1: Output default is JSON (Markdown/text via flag). Default chosen.
 - D2: SQLite cache on by default, 1h TTL. Default chosen.
 - D3: X is stretch goal, not blocking release. Default chosen.
-- D4: MCP over stdio only (no HTTP server). Default chosen.
+- D4: MCP over stdio only. Changed 2026-12-23: `scrapr serve` also offers the tools over HTTP, on 127.0.0.1 only and with a token.

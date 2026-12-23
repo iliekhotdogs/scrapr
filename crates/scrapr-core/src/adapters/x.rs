@@ -28,6 +28,14 @@ use serde_json::{Map, json};
 use std::sync::OnceLock;
 use url::Url;
 
+/// `replies_error`: reading the replies takes a login.
+pub const LOGIN_REQUIRED: &str = "login_required";
+/// `replies_error`: the page did not load the data scrapr reads replies
+/// from, or in a form it does not know.
+pub const LAYOUT_CHANGED: &str = "x_layout_changed";
+/// `replies_error`: x.com refused.
+pub const BLOCKED: &str = "blocked";
+
 /// The address posts are cited under.
 pub const CANONICAL_BASE: &str = "https://x.com";
 
@@ -47,11 +55,11 @@ pub fn is_x_host(host: &str) -> bool {
     matches!(bare, "x.com" | "twitter.com")
 }
 
-fn is_handle(s: &str) -> bool {
+pub(super) fn is_handle(s: &str) -> bool {
     (1..=15).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
-fn is_post_id(s: &str) -> bool {
+pub(super) fn is_post_id(s: &str) -> bool {
     (1..=20).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit())
 }
 
@@ -111,7 +119,7 @@ pub fn post_ref(url: &Url) -> Option<PostRef> {
 }
 
 /// Is this where x.com sends a visitor who has to log in?
-pub fn is_login_address(url: &Url) -> bool {
+pub(crate) fn is_login_address(url: &Url) -> bool {
     let path = url.path().to_ascii_lowercase();
     path == "/login"
         || path.starts_with("/i/flow/login")
@@ -149,6 +157,10 @@ pub struct Media {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct Post {
     pub id: Option<String>,
+    /// The post it replies to, when that is known. Part of the JSON of
+    /// replies only.
+    #[serde(skip)]
+    pub parent_id: Option<String>,
     pub url: Option<String>,
     pub author_name: Option<String>,
     pub author_handle: Option<String>,
@@ -157,6 +169,10 @@ pub struct Post {
     /// The time as the page words it ("Mar 21, 2024", "2h").
     pub time_text: Option<String>,
     pub text: String,
+    /// The text was not where it is expected, which is not the same as a
+    /// post without words.
+    #[serde(skip)]
+    pub text_missing: bool,
     /// The text with its links kept, as Markdown.
     #[serde(skip)]
     pub markdown: String,
@@ -175,6 +191,8 @@ pub struct Post {
 pub enum Source {
     /// Its page on x.com, as the browser rendered it.
     Page,
+    /// The data its page on x.com loads for itself (`TweetDetail`).
+    TweetDetail,
     /// X's public embed service: the text, the author and the date only.
     Embed,
 }
@@ -183,6 +201,7 @@ impl Source {
     pub fn as_str(self) -> &'static str {
         match self {
             Source::Page => "page",
+            Source::TweetDetail => "tweet_detail",
             Source::Embed => "embed",
         }
     }
@@ -200,6 +219,31 @@ pub struct Parsed {
     /// It was read as a visitor: the page offered to log in, or the embed
     /// service was asked (which knows no accounts).
     pub logged_out: bool,
+    /// Why the replies are not all that could be had with a login.
+    pub replies_error: Option<&'static str>,
+    /// There are replies that are not in `replies`: they were cut off, or
+    /// the page said that it has more.
+    pub more_replies: bool,
+}
+
+impl Parsed {
+    /// Keep the first `most` replies.
+    pub(crate) fn cap_replies(&mut self, most: usize) {
+        self.more_replies |= self.replies.len() > most;
+        self.replies.truncate(most);
+    }
+
+    /// Replies to the post itself, which is what X counts, and answers to
+    /// other replies. A reply that does not say what it answers is taken
+    /// for one to the post.
+    fn direct_and_nested(&self) -> (usize, usize) {
+        let nested = self
+            .replies
+            .iter()
+            .filter(|r| r.parent_id.is_some() && r.parent_id != self.post.id)
+            .count();
+        (self.replies.len() - nested, nested)
+    }
 }
 
 const SNOWFLAKE_EPOCH_MS: i64 = 1_288_834_974_657;
@@ -335,7 +379,7 @@ fn inline_text(el: ElementRef<'_>) -> String {
 
 /// Where a link in a post leads when it leaves x.com (links to profiles
 /// and hashtags stay on it and are left as words).
-fn external_link(href: &str) -> Option<String> {
+pub(super) fn external_link(href: &str) -> Option<String> {
     let url = Url::parse(href).ok()?;
     if !matches!(url.scheme(), "http" | "https") {
         return None;
@@ -348,7 +392,7 @@ fn external_link(href: &str) -> Option<String> {
 
 /// Spaces tidied within lines, line breaks kept, at most one blank line
 /// in a row.
-fn tidy_lines(raw: &str) -> String {
+pub(super) fn tidy_lines(raw: &str) -> String {
     let mut out: Vec<String> = Vec::new();
     for line in raw.lines() {
         let line = line.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -574,6 +618,22 @@ fn read_post(article: ElementRef<'_>, s: &Selectors, wanted_id: &str) -> Option<
     recognised.then_some(post)
 }
 
+/// Does the page offer to log in, as x.com's pages do to visitors?
+fn offers_login(doc: &Html) -> bool {
+    doc.select(&sel("a[href]")).any(|a| {
+        let href = a.value().attr("href").unwrap_or("");
+        href == "/login"
+            || href.starts_with("/i/flow/login")
+            || href.starts_with("/i/jf/onboarding")
+            || href.contains("mode=login")
+    })
+}
+
+/// Was this page made for a visitor, whatever cookies were sent?
+pub fn is_visitor_page(html: &str) -> bool {
+    offers_login(&Html::parse_document(html))
+}
+
 /// Read a post's page. `None` when the post it was opened for is not on it
 /// in a layout this understands.
 pub fn parse_page(html: &str, wanted: &PostRef) -> Option<Parsed> {
@@ -646,20 +706,14 @@ pub fn parse_page(html: &str, wanted: &PostRef) -> Option<Parsed> {
         post.created_at = Some(at);
     }
 
-    let logged_out = doc.select(&s.anchors).any(|a| {
-        let href = a.value().attr("href").unwrap_or("");
-        href == "/login"
-            || href.starts_with("/i/flow/login")
-            || href.starts_with("/i/jf/onboarding")
-            || href.contains("mode=login")
-    });
-
     Some(Parsed {
         source: Source::Page,
         post,
         context,
         replies,
-        logged_out,
+        logged_out: offers_login(&doc),
+        replies_error: None,
+        more_replies: false,
     })
 }
 
@@ -731,6 +785,8 @@ pub fn parse_embed(body: &str, wanted: &PostRef) -> Option<Parsed> {
         context: Vec::new(),
         replies: Vec::new(),
         logged_out: true,
+        replies_error: None,
+        more_replies: false,
     })
 }
 
@@ -948,12 +1004,29 @@ fn clip(text: &str, max: usize) -> String {
     }
 }
 
+/// A reply in `data.replies`: a post, with what most readers look for by
+/// plain names. What is not known is null.
+fn reply_json(p: &Post) -> serde_json::Value {
+    let mut v = json!(p);
+    if let Some(v) = v.as_object_mut() {
+        v.insert("parent_id".into(), json!(p.parent_id));
+        v.insert("author".into(), json!(p.author_handle));
+        v.insert("likes".into(), json!(p.metrics.likes));
+        v.insert("views".into(), json!(p.metrics.views));
+        if p.text_missing {
+            v.insert("text".into(), json!(null));
+        }
+    }
+    v
+}
+
 /// Turn what a post's page showed into the parts of a result.
 pub fn render(parsed: &Parsed) -> Rendered {
     let post = &parsed.post;
     let heading = format!("Post by {}", who(post));
     let facts_md = facts(post, false);
     let shown = parsed.replies.len();
+    let (direct, nested) = parsed.direct_and_nested();
 
     let mut md: Vec<String> = vec![format!("# {heading}")];
     let mut txt: Vec<String> = vec![heading.clone()];
@@ -984,10 +1057,10 @@ pub fn render(parsed: &Parsed) -> Rendered {
     }
     if shown > 0 {
         let title = match post.metrics.replies {
-            Some(total) if total > shown as u64 => {
+            Some(total) if total > direct as u64 => {
                 format!(
                     "Replies ({} of {} shown)",
-                    count(shown as u64),
+                    count(direct as u64),
                     count(total)
                 )
             }
@@ -1026,22 +1099,48 @@ pub fn render(parsed: &Parsed) -> Rendered {
     data.insert("kind".into(), json!("post"));
     data.insert("post".into(), json!(post));
     data.insert("context".into(), json!(parsed.context));
-    data.insert("replies".into(), json!(parsed.replies));
+    // "None were found" is not the same as "there are none".
+    let unknown = parsed.replies_error == Some(LAYOUT_CHANGED)
+        && shown == 0
+        && post.metrics.replies != Some(0);
+    let replies: Vec<serde_json::Value> = parsed.replies.iter().map(reply_json).collect();
+    data.insert(
+        "replies".into(),
+        if unknown { json!(null) } else { json!(replies) },
+    );
+    data.insert("replies_error".into(), json!(parsed.replies_error));
     data.insert(
         "reply_stats".into(),
-        json!({"shown": shown, "total": post.metrics.replies}),
+        json!({"shown": direct, "nested": nested, "total": post.metrics.replies}),
     );
     data.insert("logged_in".into(), json!(!parsed.logged_out));
     data.insert("source".into(), json!(parsed.source.as_str()));
 
     let mut warnings: Vec<String> = Vec::new();
     match parsed.source {
-        Source::Page => {
-            warnings.push(
-                "x_best_effort: read from the page as rendered, which x.com changes without \
-                 notice"
+        Source::Page | Source::TweetDetail => {
+            let what = match parsed.source {
+                Source::TweetDetail => "the data the page loads for itself",
+                _ => "the page as rendered",
+            };
+            warnings.push(format!(
+                "x_best_effort: read from {what}, which x.com changes without notice"
+            ));
+            if parsed.replies_error == Some(LAYOUT_CHANGED) {
+                warnings.push(
+                    match parsed.source {
+                        Source::TweetDetail => {
+                            "x_layout_changed: the text of some replies was not where scrapr \
+                             expects it"
+                        }
+                        _ => {
+                            "x_layout_changed: the page did not load its replies in a form \
+                             scrapr knows, so only what it showed was read"
+                        }
+                    }
                     .to_string(),
-            );
+                );
+            }
             if parsed.logged_out {
                 warnings.push(
                     "x_logged_out: read without a login; x.com shows visitors only some of \
@@ -1049,14 +1148,21 @@ pub fn render(parsed: &Parsed) -> Rendered {
                         .to_string(),
                 );
             }
-            if let Some(total) = post.metrics.replies
-                && total > shown as u64
-            {
-                warnings.push(format!(
-                    "x_replies_partial: {} of {} replies are included",
-                    count(shown as u64),
+            let answers = match nested {
+                0 => String::new(),
+                n => format!(", plus {} nested", count(n as u64)),
+            };
+            match post.metrics.replies {
+                Some(total) if total > direct as u64 => warnings.push(format!(
+                    "x_replies_partial: {} of {} replies are included{answers}",
+                    count(direct as u64),
                     count(total)
-                ));
+                )),
+                _ if parsed.more_replies => warnings.push(format!(
+                    "x_replies_partial: {} replies are included{answers}; x.com has more",
+                    count(direct as u64)
+                )),
+                _ => {}
             }
             if post.metrics.is_empty() {
                 warnings.push(
@@ -1207,7 +1313,10 @@ mod tests {
         );
         assert_eq!(r.data["source"], "embed");
         assert_eq!(r.data["logged_in"], false);
-        assert_eq!(r.data["reply_stats"], json!({"shown": 0, "total": null}));
+        assert_eq!(
+            r.data["reply_stats"],
+            json!({"shown": 0, "nested": 0, "total": null})
+        );
         // It says what it is, and nothing about a page it never saw.
         assert_eq!(r.warnings.len(), 1, "{:?}", r.warnings);
         assert!(

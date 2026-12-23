@@ -157,6 +157,47 @@ impl KillGroup {
     }
 }
 
+/// Start `command` as a process of its own that keeps running when this one
+/// (and the terminal it is in) goes away. The caller sets its streams.
+pub fn spawn_detached(command: &mut std::process::Command) -> std::io::Result<u32> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsRawHandle;
+        use std::os::windows::process::CommandExt;
+        use windows_sys::Win32::Foundation::{HANDLE_FLAG_INHERIT, SetHandleInformation};
+        use windows_sys::Win32::System::Threading::{
+            CREATE_BREAKAWAY_FROM_JOB, CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW,
+        };
+        // Every inheritable handle goes to a child, asked for or not. If
+        // ours are pipes, whoever reads them would wait for the end of the
+        // new process instead of the end of this one.
+        for handle in [
+            std::io::stdin().as_raw_handle(),
+            std::io::stdout().as_raw_handle(),
+            std::io::stderr().as_raw_handle(),
+        ] {
+            if !handle.is_null() {
+                // SAFETY: a standard handle of this process; the call only
+                // clears a flag on it, and fails harmlessly if it is stale.
+                unsafe { SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0) };
+            }
+        }
+        // Not every job lets its processes leave it; then stay in it.
+        let flags = CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP;
+        command.creation_flags(flags | CREATE_BREAKAWAY_FROM_JOB);
+        if let Ok(child) = command.spawn() {
+            return Ok(child.id());
+        }
+        command.creation_flags(flags);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
+    command.spawn().map(|child| child.id())
+}
+
 /// Tie a child process to the lifetime of this process. Best effort: a
 /// failure is logged and otherwise ignored.
 pub fn tie_child(child: &tokio::process::Child) {
