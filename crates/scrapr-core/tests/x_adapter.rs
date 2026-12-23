@@ -950,7 +950,9 @@ async fn a_logged_in_page_gives_all_its_replies() {
     engine.shutdown().await;
 }
 
-/// Carry out a swarm run in this process, one browser tab at a time.
+/// Carry out a swarm run in this process, one browser tab at a time and the
+/// pages in the order given: with more workers, whoever is ready first gets
+/// the tab.
 async fn swarm_run(home: &TempDir, config: Config, urls: &[&str]) -> (Swarm, String) {
     swarm_run_of(home, config, urls, 1).await
 }
@@ -963,6 +965,7 @@ async fn swarm_run_of(
 ) -> (Swarm, String) {
     let swarm = Swarm::open(&Paths::with_home(home.path())).await.unwrap();
     let options = SwarmOptions {
+        workers: 1,
         tabs: 1,
         attempts,
         fetch: opts(),
