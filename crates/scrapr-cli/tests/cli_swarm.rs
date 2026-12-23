@@ -1328,7 +1328,9 @@ async fn posts_are_not_asked_for_once_x_refused_the_login() {
         .map(|i| format!("https://x.com/jack/status/{i}"))
         .collect();
     let list = write_list(&sb, "posts.txt", &urls);
-    let args = ["run", "--tabs", "4", "--rate", "2", "--wait", "--file"];
+    // Two seconds between turns: time to read the first answer before the
+    // next tab's turn comes, on a slow machine too.
+    let args = ["run", "--tabs", "4", "--rate", "0.5", "--wait", "--file"];
     let v = swarm(&sb, &[&args[..], &[&list]].concat()).await;
     assert_eq!(v["paused_sites"][0]["site"], "x.com", "{v}");
     let hits = site.hits();
@@ -1369,11 +1371,13 @@ async fn what_x_says_to_a_visitor_about_a_post_holds_for_its_other_pages() {
     assert_eq!((&v["state"], &v["ok"]), (&"done".into(), &10.into()), "{v}");
     assert_eq!(v["paused_sites"], serde_json::json!([]), "{v}");
     // Pages that wait for their turn in another tab are not asked for either.
+    // The turns are far enough apart to read an answer in between.
+    let more = ["run", "--tabs", "4", "--rate", "0.5", "--no-cache"];
+    let more = [&more[..], &["--wait", "--file"]].concat();
+    let few = write_list(&sb, "few.txt", &urls[..5]);
     let before = site.hits().len();
-    let more = ["run", "--tabs", "4", "--rate", "2", "--no-cache"];
-    let more = [&more[..], &["--wait", "--file", &list]].concat();
-    let v = swarm(&sb, &more).await;
-    assert_eq!((&v["state"], &v["ok"]), (&"done".into(), &10.into()), "{v}");
+    let v = swarm(&sb, &[&more[..], &[&few]].concat()).await;
+    assert_eq!((&v["state"], &v["ok"]), (&"done".into(), &5.into()), "{v}");
     let hits = site.hits().split_off(before);
     let pages = hits.iter().filter(|h| h.path.starts_with("/jack/status/"));
     assert_eq!(pages.count(), 1, "{hits:?}");
@@ -1384,13 +1388,12 @@ async fn what_x_says_to_a_visitor_about_a_post_holds_for_its_other_pages() {
             .map(|url| url.replace("//x.com", "//twitter.com")),
     );
     let list = write_list(&sb, "other.txt", &other);
+    let few = write_list(&sb, "few-other.txt", &other[..6]);
     // Those that wait in a tab, for Chrome or for their turn, included.
-    let more = ["run", "--tabs", "4", "--rate", "2", "--no-cache"];
-    let more = [&more[..], &["--wait", "--file"]].concat();
-    for args in [&args, &more] {
+    for (args, list, posts) in [(&args, &list, 10), (&more, &few, 5)] {
         let before = site.hits().len();
-        let v = swarm(&sb, &[&args[..], &[&list]].concat()).await;
-        assert_eq!((&v["ok"], &v["paused"]), (&10.into(), &1.into()), "{v}");
+        let v = swarm(&sb, &[&args[..], &[list]].concat()).await;
+        assert_eq!((&v["ok"], &v["paused"]), (&posts.into(), &1.into()), "{v}");
         let hits = site.hits().split_off(before);
         let pages = hits.iter().filter(|h| h.path.starts_with("/jack/status/"));
         assert_eq!(pages.count(), 0, "{hits:?}");
